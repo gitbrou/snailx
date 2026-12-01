@@ -1,6 +1,6 @@
 [package]
 name = "snailx"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Неофициальный клиент VK Музыки для Windows"
 license = "BSD-2-Clause"

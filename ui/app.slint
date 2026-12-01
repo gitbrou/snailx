@@ -1821,6 +1821,17 @@ export component AppWindow inherits Window {
                                 vertical-stretch: 1;
                                 text <=> root.search-query;
                                 placeholder-text: "Поиск музыки, плейлистов, исполнителей";
+                                key-pressed(event) => {
+                                    if event.modifiers.control && !event.modifiers.alt
+                                        && !event.modifiers.shift && !event.modifiers.meta
+                                        && (event.text == "a" || event.text == "A"
+                                            || event.text == "ф" || event.text == "Ф"
+                                            || event.text == "\u{1}") {
+                                        self.select-all();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
                                 accepted(query) => { root.search(query, root.search-category); }
                             }
                             IconButton {

@@ -253,6 +253,41 @@ fn track_view_limits_artwork_requests_and_opens_the_playlist_picker() {
 }
 
 #[test]
+fn select_all_in_search_allows_backspace_or_delete_to_clear_the_query() {
+    let window = MinimalSoftwareWindow::new(Default::default());
+    slint::platform::set_platform(Box::new(Preview(window.clone()))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.set_signed_in(true);
+    ui.set_page(2);
+    window.set_size(PhysicalSize::new(1280, 800));
+    ui.show().unwrap();
+    window.set_size(PhysicalSize::new(1280, 800));
+    ui.window().take_snapshot().unwrap();
+    click(&ui, 200.0, 40.0);
+    let ctrl = slint::platform::Key::Control;
+    for shortcut in ["a", "ф", "Ф", "\u{1}"] {
+        for key in [
+            slint::platform::Key::Backspace,
+            slint::platform::Key::Delete,
+        ] {
+            ui.set_search_query("Снег и музыка 🎵".into());
+            for text in [ctrl.into(), shortcut.into()] {
+                ui.window().dispatch_event(WindowEvent::KeyPressed { text });
+            }
+            for text in [shortcut.into(), ctrl.into()] {
+                ui.window()
+                    .dispatch_event(WindowEvent::KeyReleased { text });
+            }
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+            assert!(ui.get_search_query().is_empty(), "shortcut {shortcut:?}");
+        }
+    }
+}
+
+#[test]
 fn search_tabs_send_the_current_query_and_open_collection_cards() {
     let window = MinimalSoftwareWindow::new(Default::default());
     slint::platform::set_platform(Box::new(Preview(window.clone()))).unwrap();
