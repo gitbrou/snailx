@@ -1,0 +1,3111 @@
+import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, Slider, TextEdit } from "std-widgets.slint";
+import { Login } from "login.slint";
+import { QrLogin } from "qr.slint";
+
+export struct TrackRow { title: string, artist: string, duration: string, saved: bool, disliked: bool, skipped-artist: bool, selected: bool, has-album: bool, has-artists: bool, cover: image }
+export struct PlaylistRow { title: string, subtitle: string, year: string, cover: image }
+export struct ArtistRow { name: string, cover: image }
+export struct AccountRow { id: string, name: string, active: bool }
+export struct ConcertRowDetails { date-badge: string, price: string, purchase-label: string, can-purchase: bool }
+export struct MerchRowDetails { available: bool, favorite: bool, pending: bool }
+export struct HomeCard { kind: int, index: int, title: string, subtitle: string, description: string, can-open: bool, cover: image, concert: ConcertRowDetails, merch: MerchRowDetails }
+export struct HomeShelfRow { title: string, kind: int, offset: int, extent: int, selected: int, actions: [string], cards: [HomeCard] }
+export struct MixChoice { category: string, title: string, selected: bool }
+export struct LyricWord { text: string, fill: float, space-after: bool, held: bool }
+
+component Artwork inherits Rectangle {
+    in property <image> cover;
+    background: #373737;
+    border-radius: 8px;
+    clip: true;
+    if root.cover.width > 0 : Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.cover;
+        image-fit: ImageFit.cover;
+    }
+    if root.cover.width == 0 : Text {
+        text: "\u{E90B}";
+        font-family: "Segoe Fluent Icons";
+        font-size: min(32px, parent.height * 0.4);
+        color: #ffffffa0;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <bool> selected;
+    in property <bool> compact;
+    in property <bool> enabled: true;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    callback clicked();
+    height: 40px;
+    border-radius: 4px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.selected || pointer.has-hover ? #ffffff0f : transparent;
+
+    if root.selected : Rectangle {
+        x: 0;
+        width: 3px;
+        height: 16px;
+        border-radius: 1.5px;
+        background: #2787f5;
+    }
+    Text {
+        x: 10px;
+        width: 20px;
+        height: parent.height;
+        text: root.glyph;
+        font-family: "Segoe Fluent Icons";
+        font-size: 16px;
+        color: white;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if !root.compact : Text {
+        x: 44px;
+        width: parent.width - self.x - 8px;
+        height: parent.height;
+        text: root.label;
+        color: white;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    pointer := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <length> icon-size: 14px;
+    in property <brush> surface: transparent;
+    callback clicked();
+    width: 35px;
+    height: 35px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    border-radius: 4px;
+    background: hit.pressed ? #ffffff24 : (hit.has-hover || keys.has-focus ? #ffffff18 : root.surface);
+    Text {
+        text: root.glyph;
+        font-family: "Segoe Fluent Icons";
+        font-size: root.icon-size;
+        color: root.enabled ? white : #ffffff55;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            keys.focus();
+            root.clicked();
+        }
+    }
+}
+
+component LikeButton inherits IconButton {
+    in property <bool> liked;
+    glyph: root.liked ? "\u{EB52}" : "\u{EB51}";
+    label: root.liked ? "Убрать из «Моей музыки»" : "Добавить в «Мою музыку»";
+}
+
+component TrackActions inherits IconButton {
+    in property <bool> has-album;
+    in property <bool> has-artists;
+    in property <bool> can-remove;
+    in property <bool> can-remove-library;
+    in property <bool> has-download-folder;
+    in property <bool> disliked;
+    in property <bool> can-skip-artist;
+    in property <bool> skipped-artist;
+    in property <bool> track-selected;
+    in property <bool> library-busy;
+    callback copy-link();
+    callback download(bool);
+    callback download-selected(bool);
+    callback add-selected-to-playlist();
+    callback add-selected-to-library();
+    callback remove-selected();
+    callback clear-selection();
+    callback toggle-dislike();
+    callback toggle-skip-artist();
+    callback open-album();
+    callback open-artists();
+    callback add-to-playlist();
+    callback show-similar();
+    callback remove-from-playlist();
+    glyph: "\u{E712}";
+    label: "Действия с треком";
+    public function show-menu() {
+        if root.track-selected { selection-menu.show(); }
+        else { menu.show(); }
+    }
+    clicked => { root.show-menu(); }
+    selection-menu := PopupWindow {
+        x: root.width - self.width;
+        y: max(root.height - self.height, -root.absolute-position.y);
+        width: 288px;
+        height: 168px + (root.has-download-folder ? 40px : 0px) + (root.can-remove ? 40px : 0px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: #2c2c2c;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            VerticalLayout {
+                padding: 4px;
+                if !root.can-remove-library : NavItem {
+                    glyph: "\u{E710}";
+                    label: "Добавить выбранное в профиль";
+                    enabled: !root.library-busy;
+                    clicked => {
+                        root.add-selected-to-library();
+                        selection-menu.close();
+                    }
+                }
+                if root.can-remove || root.can-remove-library : NavItem {
+                    glyph: "\u{E74D}";
+                    label: root.can-remove-library ? "Убрать выбранное из «Моей музыки»" : "Удалить выбранное из плейлиста";
+                    enabled: !root.library-busy;
+                    clicked => {
+                        root.remove-selected();
+                        selection-menu.close();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E710}";
+                    label: "Добавить выбранное в плейлист";
+                    clicked => {
+                        selection-menu.close();
+                        root.add-selected-to-playlist();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E896}";
+                    label: "Скачать выбранное";
+                    clicked => {
+                        selection-menu.close();
+                        root.download-selected(false);
+                    }
+                }
+                if root.has-download-folder : NavItem {
+                    glyph: "\u{E8B7}";
+                    label: "Скачать в последнюю папку";
+                    clicked => {
+                        root.download-selected(true);
+                        selection-menu.close();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E711}";
+                    label: "Снять выделение";
+                    clicked => {
+                        selection-menu.close();
+                        root.clear-selection();
+                    }
+                }
+            }
+        }
+    }
+    menu := PopupWindow {
+        x: root.width - self.width;
+        y: max(root.height - self.height, -root.absolute-position.y);
+        width: 288px;
+        height: 208px + (root.has-album ? 40px : 0px) + (root.can-remove ? 40px : 0px)
+            + (root.has-artists ? 40px : 0px) + (root.has-download-folder ? 40px : 0px)
+            + (root.can-skip-artist ? 40px : 0px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: #2c2c2c;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            VerticalLayout {
+                padding: 4px;
+                if root.has-artists : NavItem {
+                    glyph: "\u{E779}";
+                    label: "Перейти к исполнителю";
+                    clicked => {
+                        root.open-artists();
+                        menu.close();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E721}";
+                    label: "Показать похожие";
+                    clicked => {
+                        root.show-similar();
+                        menu.close();
+                    }
+                }
+                if root.can-remove : NavItem {
+                    glyph: "\u{E74D}";
+                    label: "Удалить из плейлиста";
+                    clicked => {
+                        root.remove-from-playlist();
+                        menu.close();
+                    }
+                }
+                if root.has-album : NavItem {
+                    glyph: "\u{E93C}";
+                    label: "Перейти в альбом";
+                    clicked => {
+                        root.open-album();
+                        menu.close();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E710}";
+                    label: "Добавить в плейлист";
+                    clicked => {
+                        root.add-to-playlist();
+                        menu.close();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E8E0}";
+                    label: root.disliked ? "Убрать «Не нравится»" : "Не нравится";
+                    clicked => {
+                        root.toggle-dislike();
+                        menu.close();
+                    }
+                }
+                if root.can-skip-artist : NavItem {
+                    glyph: root.skipped-artist ? "\u{E74D}" : "\u{E8F8}";
+                    label: root.skipped-artist ? "Не пропускать треки исполнителя" : "Пропускать треки исполнителя";
+                    clicked => {
+                        root.toggle-skip-artist();
+                        menu.close();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E896}";
+                    label: "Скачать";
+                    clicked => {
+                        menu.close();
+                        root.download(false);
+                    }
+                }
+                if root.has-download-folder : NavItem {
+                    glyph: "\u{E8B7}";
+                    label: "Скачать в последнюю папку";
+                    clicked => {
+                        root.download(true);
+                        menu.close();
+                    }
+                }
+                NavItem {
+                    glyph: "\u{E71B}";
+                    label: "Скопировать ссылку";
+                    clicked => {
+                        root.copy-link();
+                        menu.close();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component HomeBannerShelf inherits Rectangle {
+    in property <HomeShelfRow> content;
+    private property <HomeCard> active: root.content.cards[root.content.selected];
+    callback selected(int);
+    callback opened(int);
+    Rectangle {
+        x: 0;
+        y: 0;
+        height: 450px;
+        border-radius: 8px;
+        clip: true;
+        background: #303034;
+        if root.active.cover.width > 0 : Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.active.cover;
+            image-fit: ImageFit.cover;
+        }
+        Rectangle { background: @linear-gradient(90deg, #252525ec 0%, #25252544 58%, #25252500 100%); }
+        Rectangle { background: @linear-gradient(180deg, #25252500 0%, #25252500 55%, #252525 100%); }
+        VerticalLayout {
+            x: 30px;
+            y: 120px;
+            width: min(580px, parent.width - 60px);
+            height: parent.height - self.y - 70px;
+            alignment: end;
+            spacing: 6px;
+            Text { text: root.active.title; color: white; font-size: 50px; font-weight: 600; overflow: elide; }
+            if root.active.subtitle != "" : Text { text: root.active.subtitle; color: #ffffffc0; font-size: 30px; overflow: elide; }
+            if root.active.description != "" : Text { text: root.active.description; color: #ffffffb3; font-size: 20px; wrap: word-wrap; overflow: elide; max-height: 80px; }
+            if root.active.can-open : HorizontalLayout {
+                alignment: start;
+                Button {
+                    width: 200px;
+                    text: "Открыть";
+                    clicked => { root.opened(root.active.index); }
+                }
+            }
+        }
+    }
+    if root.content.cards.length > 1 : ScrollView {
+        x: 0;
+        y: 450px;
+        height: 44px;
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, root.content.cards.length * 207px);
+        for banner[index] in root.content.cards : Button {
+            x: index * 207px;
+            y: 0;
+            width: 200px;
+            height: 36px;
+            text: banner.title == "" ? (banner.subtitle == "" ? "Подборка " + (index + 1) : banner.subtitle) : banner.title;
+            primary: root.content.selected == index;
+            clicked => { root.selected(index); }
+        }
+    }
+}
+
+component ConcertCard inherits Rectangle {
+    in property <HomeCard> event;
+    callback open();
+    callback purchase();
+    height: 120px;
+    border-radius: 8px;
+    background: hit.has-hover ? #ffffff18 : #ffffff0f;
+    animate background { duration: 150ms; }
+    accessible-role: button;
+    accessible-label: root.event.title;
+    accessible-action-default => { if root.event.can-open { root.open(); } }
+
+    hit := TouchArea {
+        mouse-cursor: root.event.can-open ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.event.can-open { root.open(); } }
+    }
+    Rectangle {
+        x: 10px; y: 10px;
+        width: 100px; height: 100px;
+        border-radius: 8px;
+        background: #404045;
+        clip: true;
+        if root.event.cover.width > 0 : Image {
+            width: parent.width; height: parent.height;
+            source: root.event.cover;
+            image-fit: cover;
+        }
+        if root.event.concert.date-badge != "" : Text {
+            width: parent.width; height: parent.height;
+            text: root.event.concert.date-badge;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: white;
+            font-size: 30px;
+        }
+        if root.event.concert.can-purchase : Rectangle {
+            background: #00000080;
+            opacity: hit.has-hover ? 1 : 0;
+            animate opacity { duration: 150ms; }
+            Button {
+                x: 6px; y: 32px;
+                width: 88px; height: 36px;
+                primary: true;
+                text: root.event.concert.purchase-label;
+                clicked => { root.purchase(); }
+            }
+        }
+    }
+    VerticalLayout {
+        x: 120px; y: 17px;
+        width: root.width - 130px;
+        height: 89px;
+        Text { text: root.event.title; color: white; font-size: 20px; font-weight: 500; overflow: elide; }
+        if root.event.subtitle != "" : Text { text: root.event.subtitle; color: #ffffffa0; font-size: 16px; overflow: elide; }
+        Text { text: root.event.description; color: #ffffffa0; font-size: 19px; overflow: elide; }
+        Text { text: root.event.concert.price; color: #ffffffa0; font-size: 20px; overflow: elide; }
+    }
+}
+
+component MerchCard inherits Rectangle {
+    in property <HomeCard> product;
+    callback open();
+    callback favorite();
+    callback share();
+    width: 200px;
+    height: 260px;
+    border-radius: 8px;
+    background: #ffffff0f;
+    accessible-role: button;
+    accessible-label: root.product.title;
+    accessible-action-default => { if root.product.can-open { root.open(); } }
+
+    hit := TouchArea {
+        mouse-cursor: root.product.can-open ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.product.can-open { root.open(); } }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && root.product.can-open {
+                actions.show();
+            }
+        }
+    }
+    Artwork {
+        x: 10px; y: 10px;
+        width: 180px; height: 180px;
+        cover: root.product.cover;
+        if !root.product.merch.available : Rectangle {
+            background: #00000099;
+            Text {
+                text: "НЕ ДОСТУПЕН";
+                color: white; font-size: 14px; font-weight: 700;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            x: 4px; y: price.y - 3px;
+            width: price.width + 16px; height: 25px;
+            border-radius: 6px;
+            background: root.product.merch.available ? #171717dd : #8b0000;
+        }
+        price := Text {
+            x: 12px; y: parent.height - 26px;
+            width: min(self.preferred-width, 113px);
+            text: root.product.subtitle;
+            font-size: 14px;
+            color: white;
+            overflow: elide;
+        }
+    }
+    IconButton {
+        x: 140px; y: 20px;
+        width: 40px; height: 40px;
+        border-radius: 8px;
+        surface: #222222dd;
+        opacity: hit.has-hover || root.product.merch.favorite || root.product.merch.pending ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        glyph: root.product.merch.favorite ? "\u{E8F0}" : "\u{E728}";
+        label: root.product.merch.favorite ? "Убрать из закладок" : "Добавить в закладки";
+        enabled: !root.product.merch.pending;
+        clicked => { root.favorite(); }
+    }
+    IconButton {
+        x: 130px; y: 130px;
+        width: 50px; height: 50px;
+        border-radius: 25px;
+        surface: #222222dd;
+        opacity: hit.has-hover ? 1 : 0;
+        animate opacity { duration: 250ms; }
+        glyph: root.product.merch.available ? "\u{E8A7}" : "\u{E8A8}";
+        label: "Открыть товар";
+        enabled: root.product.merch.available && root.product.can-open;
+        clicked => { root.open(); }
+    }
+    Text {
+        x: 10px; y: 198px; width: 180px;
+        text: root.product.title; color: white; font-size: 14px;
+        font-weight: 500; overflow: elide;
+    }
+    Text {
+        x: 10px; y: 219px; width: 180px; height: 34px;
+        text: root.product.description; color: #ffffffa0; font-size: 12px;
+        wrap: word-wrap; overflow: elide;
+    }
+    actions := PopupWindow {
+        x: 20px; y: 70px;
+        width: 216px; height: 88px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: #2c2c2c;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 4px;
+                NavItem {
+                    label: "Поделиться";
+                    glyph: "\u{E72D}";
+                    clicked => { root.share(); actions.close(); }
+                }
+                NavItem {
+                    label: "Открыть в браузере";
+                    glyph: "\u{E774}";
+                    clicked => { root.open(); actions.close(); }
+                }
+            }
+        }
+    }
+}
+
+component CatalogProfileCell inherits Rectangle {
+    in property <HomeCard> profile;
+    in property <bool> community;
+    callback opened();
+    height: 126px;
+    border-radius: 8px;
+    background: root.community ? transparent : #ffffff10;
+    Artwork {
+        x: root.community ? 10px : 8px;
+        y: (parent.height - self.height) / 2;
+        width: 100px; height: 100px;
+        border-radius: 50px;
+        cover: root.profile.cover;
+    }
+    if root.community : Rectangle {
+        x: 125px; y: 15px;
+        width: parent.width - 135px;
+        height: 100px;
+        HorizontalLayout {
+            x: 0; y: 0;
+            height: 32px;
+            spacing: 15px;
+            alignment: start;
+            Text {
+                text: root.profile.title;
+                font-size: 23px; font-weight: 600;
+                color: white; vertical-alignment: bottom;
+                overflow: elide;
+            }
+            if root.profile.subtitle != "" : Text {
+                text: root.profile.subtitle;
+                font-size: 14px;
+                color: #ffffff80; vertical-alignment: bottom;
+                overflow: elide;
+            }
+        }
+        if root.profile.can-open : Button {
+            x: 0; y: 40px;
+            text: "Открыть сообщество";
+            clicked => { root.opened(); }
+        }
+    }
+    if !root.community : VerticalLayout {
+        x: 118px;
+        width: parent.width - 130px;
+        height: parent.height;
+        spacing: 4px;
+        alignment: center;
+        Text { text: root.profile.title; color: white; font-size: 14px; overflow: elide; }
+        if root.profile.subtitle != "" : Text {
+            text: root.profile.subtitle; color: #ffffffa0; font-size: 14px; overflow: elide;
+        }
+    }
+    if !root.community && root.profile.can-open : Rectangle {
+        border-radius: 8px;
+        background: owner-hit.has-hover ? #ffffff08 : transparent;
+        accessible-role: button;
+        accessible-label: root.profile.title;
+        accessible-action-default => { root.opened(); }
+        owner-hit := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.opened(); }
+        }
+    }
+}
+
+component SearchSuggestionChip inherits Rectangle {
+    in property <HomeCard> item;
+    callback selected();
+    width: 200px;
+    height: 48px;
+    border-radius: 24px;
+    background: hit.pressed ? #ffffff29 : (hit.has-hover || keys.has-focus ? #ffffff20 : #ffffff12);
+    animate background { duration: 150ms; }
+    accessible-role: button;
+    accessible-label: root.item.title + (root.item.subtitle == "" ? "" : ", " + root.item.subtitle);
+    accessible-action-default => { root.selected(); }
+    Text {
+        x: 13px;
+        height: parent.height;
+        text: "\u{E721}";
+        font-family: "Segoe Fluent Icons";
+        font-size: 16px;
+        color: white;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        x: 39px;
+        width: parent.width - 51px;
+        height: parent.height;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.item.title;
+            font-size: 14px;
+            color: white;
+            overflow: elide;
+        }
+        if root.item.subtitle != "" : Text {
+            text: root.item.subtitle;
+            font-size: 12px;
+            color: #ffffff8c;
+            overflow: elide;
+        }
+    }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.selected();
+                return accept;
+            }
+            reject
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.selected(); }
+    }
+}
+
+component CatalogVideoCard inherits Rectangle {
+    in property <HomeCard> video;
+    callback opened();
+    width: 300px;
+    height: 230px;
+    border-radius: 8px;
+    background: #ffffff10;
+    accessible-role: button;
+    accessible-label: root.video.title;
+    accessible-enabled: root.video.can-open;
+    accessible-action-default => { if root.video.can-open { root.opened(); } }
+    Rectangle {
+        x: 0px; y: 0px;
+        width: parent.width;
+        height: 168.5px;
+        border-radius: 4px;
+        clip: true;
+        background: #373737;
+        if root.video.cover.width > 0 : Image {
+            width: parent.width; height: parent.height;
+            source: root.video.cover;
+            image-fit: cover;
+        }
+        if root.video.cover.width == 0 : Text {
+            text: "\u{E714}";
+            font-family: "Segoe Fluent Icons";
+            color: #ffffffa0;
+            font-size: 24px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 55px;
+            height: 55px;
+            border-radius: 28px;
+            background: #252525e6;
+            opacity: hit.has-hover || keys.has-focus ? 1 : 0;
+            animate opacity { duration: 250ms; }
+            Text {
+                text: "\u{F5B0}";
+                font-family: "Segoe Fluent Icons";
+                font-size: 18px;
+                color: white;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    VerticalLayout {
+        x: 10px;
+        y: 174px;
+        width: parent.width - 20px;
+        height: 50px;
+        alignment: start;
+        spacing: 4px;
+        Text { text: root.video.title; color: white; font-size: 14px; overflow: elide; }
+        if root.video.subtitle != "" : Text {
+            text: root.video.subtitle; color: #ffffffb3; font-size: 11px; overflow: elide;
+        }
+        if root.video.description != "" : Text {
+            text: root.video.description; color: #ffffffb3; font-size: 11px; overflow: elide;
+        }
+    }
+    keys := FocusScope {
+        enabled: root.video.can-open;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.opened();
+                return accept;
+            }
+            reject
+        }
+    }
+    hit := TouchArea {
+        enabled: root.video.can-open;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.opened(); }
+    }
+}
+
+component ArtistTextLink inherits Rectangle {
+    in property <string> name;
+    in property <length> font-size: 12px;
+    in property <bool> centered;
+    callback opened();
+    height: caption.preferred-height;
+    preferred-width: caption.preferred-width;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.name != "";
+    accessible-action-default => { if root.name != "" { root.opened(); } }
+    private property <length> link-width: min(root.width, caption.preferred-width);
+    private property <length> link-x: root.centered ? (root.width - root.link-width) / 2 : 0px;
+
+    caption := Text {
+        x: 0px;
+        width: parent.width;
+        text: root.name;
+        font-size: root.font-size;
+        horizontal-alignment: root.centered ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+        color: hit.has-hover || keys.has-focus ? #70acff : #ffffffa0;
+        overflow: elide;
+    }
+    keys := FocusScope {
+        enabled: root.name != "";
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.opened();
+                return accept;
+            }
+            reject
+        }
+    }
+    hit := TouchArea {
+        x: root.link-x;
+        width: root.link-width;
+        enabled: root.name != "";
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.opened(); }
+    }
+}
+
+component ShelfArtwork inherits Artwork {
+    in property <bool> show-play;
+    if root.show-play : Rectangle {
+        background: #00000075;
+        Text {
+            text: "\u{F5B0}";
+            font-family: "Segoe Fluent Icons";
+            font-size: 14px;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component ShelfView inherits Rectangle {
+    in property <HomeShelfRow> shelf;
+    in property <int> active-track: -1;
+    callback card(int, int);
+    callback track-artist(int);
+    callback action(int);
+    callback purchase(int);
+    callback favorite-product(int);
+    callback share-product(int);
+    callback banner-selected(int);
+
+    if shelf.kind == 4 : HomeBannerShelf {
+        content: shelf;
+        selected(index) => { root.banner-selected(index); }
+        opened(index) => { root.card(4, index); }
+    }
+    if shelf.kind != 4 && shelf.kind != 9 && shelf.kind != 10 && shelf.title != "" : Text {
+        x: 15px;
+        y: 0;
+        height: 36px;
+        text: shelf.title;
+        color: white;
+        font-size: 30px;
+        overflow: elide;
+    }
+    if shelf.kind <= 3 : ScrollView {
+        x: 0;
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width;
+        height: shelf.kind == 0 ? 186px : (shelf.kind == 3 ? 74px : 262px);
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, shelf.kind == 0 ? ceil(shelf.cards.length / 3.0) * 324px : shelf.cards.length * 207px);
+        for item[index] in shelf.cards : home-item := Rectangle {
+            x: shelf.kind == 0 ? floor(index / 3.0) * 324px : index * 207px;
+            y: shelf.kind == 0 ? mod(index, 3) * 60px : 0px;
+            width: shelf.kind == 0 ? 320px : 200px;
+            height: shelf.kind == 0 ? 60px : (shelf.kind == 3 ? 70px : 260px);
+            border-radius: 8px;
+            background: item.kind == 0 && item.index == root.active-track
+                ? #2787f53b : (card-hit.has-hover && item.can-open ? #ffffff14 : (item.kind == 3 ? #ffffff09 : transparent));
+            if item.kind != 3 || item.cover.width > 0 : ShelfArtwork {
+                x: 10px; y: item.kind == 0 ? 7.5px : 10px;
+                width: item.kind == 0 ? 45px : (item.kind == 3 ? 40px : 180px);
+                height: self.width;
+                border-radius: item.kind == 2 ? 90px : 8px;
+                cover: item.cover;
+                show-play: item.kind == 0 && card-hit.has-hover && item.can-open;
+            }
+            Text {
+                x: item.kind == 0 ? 66px : (item.kind == 3 && item.cover.width > 0 ? 60px : 10px);
+                y: item.kind == 0 ? 12px : (item.kind == 3 ? 15px : 198px);
+                width: home-item.width - self.x - 10px;
+                text: item.title; color: white; overflow: elide;
+                font-size: item.kind == 0 ? 16px : 14px;
+            }
+            if item.kind != 0 : Text {
+                x: item.kind == 3 && item.cover.width > 0 ? 60px : 10px;
+                y: item.kind == 3 ? 37px : 221px;
+                width: home-item.width - self.x - 10px;
+                text: item.subtitle; color: #ffffffa0; font-size: 12px; overflow: elide;
+            }
+            card-hit := TouchArea {
+                enabled: item.can-open;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.card(item.kind, item.index); }
+            }
+            if item.kind == 0 : ArtistTextLink {
+                x: 66px; y: 33px;
+                width: home-item.width - 76px;
+                name: item.subtitle;
+                opened => { root.track-artist(item.index); }
+            }
+        }
+    }
+    if shelf.kind == 12 : ScrollView {
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width;
+        height: 132px;
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, 12px + shelf.cards.length * 407px);
+        for item[index] in shelf.cards : ConcertCard {
+            x: 15px + index * 407px;
+            y: 0;
+            width: 400px;
+            event: item;
+            open => { root.card(item.kind, item.index); }
+            purchase => { root.purchase(item.index); }
+        }
+    }
+    if shelf.kind == 13 && shelf.cards.length > 0 : ConcertCard {
+        x: 15px;
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width - 30px;
+        event: shelf.cards[0];
+        open => { root.card(13, shelf.cards[0].index); }
+        purchase => { root.purchase(shelf.cards[0].index); }
+    }
+    if shelf.kind == 14 || shelf.kind == 15 : ScrollView {
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width;
+        height: shelf.kind == 15 && shelf.cards.length > 1 ? 532px : 266px;
+        vertical-scrollbar-policy: always-off;
+        private property <int> rows: shelf.kind == 15 ? 2 : 1;
+        content-width: max(self.visible-width, ceil(shelf.cards.length / (rows * 1.0)) * 207px + 12px);
+        for item[index] in shelf.cards : MerchCard {
+            x: 15px + floor(index / (rows * 1.0)) * 207px;
+            y: mod(index, rows) * 266px;
+            product: item;
+            open => { root.card(item.kind, item.index); }
+            favorite => { root.favorite-product(item.index); }
+            share => { root.share-product(item.index); }
+        }
+    }
+    if (shelf.kind == 16 || shelf.kind == 17) && shelf.cards.length > 0 : CatalogProfileCell {
+        x: 15px;
+        y: shelf.title == "" ? 5px : 42px;
+        width: parent.width - 30px;
+        profile: shelf.cards[0];
+        community: shelf.kind == 16;
+        opened => { root.card(shelf.kind, shelf.cards[0].index); }
+    }
+    if shelf.kind == 18 : ScrollView {
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width;
+        height: 54px;
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, shelf.cards.length * 208px + 14px);
+        for item[index] in shelf.cards : SearchSuggestionChip {
+            x: 15px + index * 208px;
+            y: 0px;
+            item: item;
+            selected => { root.card(item.kind, item.index); }
+        }
+    }
+    if shelf.kind == 19 : VerticalLayout {
+        x: 15px;
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width - 30px;
+        alignment: start;
+        spacing: 4px;
+        for item in shelf.cards : SearchSuggestionChip {
+            item: item;
+            selected => { root.card(item.kind, item.index); }
+        }
+    }
+    if shelf.kind == 20 && shelf.cards.length > 0 : Rectangle {
+        x: 15px;
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width - 30px;
+        height: parent.height - self.y - 12px;
+        border-radius: 8px;
+        background: #ffffff0c;
+        Text {
+            x: 15px; y: 15px;
+            width: parent.width - 30px;
+            height: parent.height - 30px;
+            text: shelf.cards[0].title;
+            color: white;
+            font-size: 14px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+    if shelf.kind == 21 : ScrollView {
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width;
+        height: 238px;
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, 12px + shelf.cards.length * 307px);
+        for item[index] in shelf.cards : CatalogVideoCard {
+            x: 15px + index * 307px;
+            y: 0px;
+            video: item;
+            opened => { root.card(item.kind, item.index); }
+        }
+    }
+    if shelf.kind == 22 && shelf.cards.length > 0 : CatalogVideoCard {
+        x: 15px;
+        y: shelf.title == "" ? 0px : 42px;
+        video: shelf.cards[0];
+        opened => { root.card(22, shelf.cards[0].index); }
+    }
+    if shelf.kind == 9 : Rectangle {
+        x: 15px;
+        y: 10px;
+        width: parent.width - 30px;
+        height: 1px;
+        background: white;
+        opacity: 0.1;
+    }
+    if shelf.kind == 6 && shelf.cards.length > 0 : Text {
+        x: 15px;
+        y: 0;
+        width: parent.width - 30px;
+        height: parent.height;
+        text: shelf.cards[0].title;
+        color: #ffffffcc;
+        font-size: 20px;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if shelf.kind == 7 : ScrollView {
+        x: 0;
+        y: 10px;
+        width: parent.width;
+        height: 55px;
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, buttons-row.preferred-width);
+        buttons-row := HorizontalLayout {
+            spacing: 15px;
+            padding-left: 15px;
+            for item in shelf.cards : Rectangle {
+                width: max(170px, button-label.preferred-width + 40px);
+                height: 45px;
+                border-radius: 8px;
+                background: button-hit.has-hover && item.can-open ? #ffffff24 : #ffffff14;
+                button-label := Text {
+                    x: 20px;
+                    width: parent.width - 40px;
+                    height: parent.height;
+                    text: item.title;
+                    color: white;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                button-hit := TouchArea {
+                    enabled: item.can-open;
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.card(item.kind, item.index); }
+                }
+            }
+        }
+    }
+    if shelf.kind == 8 && shelf.cards.length > 0 : Rectangle {
+        width: parent.width;
+        height: parent.height;
+        Rectangle {
+            x: 15px;
+            y: 0;
+            height: 38px;
+            width: min(parent.width - 30px, header-title.preferred-width + (shelf.cards[0].can-open ? 36px : 0px));
+            border-radius: 8px;
+            background: shelf.cards[0].can-open ? (header-hit.has-hover ? #ffffff1c : #ffffff0b) : transparent;
+            accessible-role: button;
+            accessible-label: shelf.cards[0].title;
+            accessible-enabled: shelf.cards[0].can-open;
+            accessible-action-default => {
+                if shelf.cards[0].can-open { root.card(8, shelf.cards[0].index); }
+            }
+            header-title := Text {
+                x: shelf.cards[0].can-open ? 8px : 0px;
+                width: parent.width - (shelf.cards[0].can-open ? 36px : 0px);
+                height: parent.height;
+                text: shelf.cards[0].title;
+                color: white;
+                font-size: 30px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if shelf.cards[0].can-open : Text {
+                x: parent.width - 22px;
+                height: parent.height;
+                text: "\u{E76C}";
+                font-family: "Segoe Fluent Icons";
+                font-size: 14px;
+                color: #70acff;
+                vertical-alignment: center;
+            }
+            header-hit := TouchArea {
+                enabled: shelf.cards[0].can-open;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.card(8, shelf.cards[0].index); }
+            }
+        }
+        Text {
+            x: 15px;
+            y: 40px;
+            height: 24px;
+            width: parent.width - 30px;
+            text: shelf.cards[0].subtitle;
+            color: #ffffff80;
+            font-size: 15px;
+            overflow: elide;
+        }
+    }
+    if shelf.kind == 5 : Rectangle {
+        x: 0;
+        y: shelf.title == "" ? 0px : 42px;
+        width: parent.width;
+        height: shelf.cards.length * 60px;
+        for item[index] in shelf.cards : Rectangle {
+            x: 0;
+            y: index * 60px;
+            width: parent.width;
+            height: 60px;
+            border-radius: 8px;
+            background: item.index == root.active-track ? #2787f53b : (full-hit.has-hover ? #ffffff14 : transparent);
+            ShelfArtwork {
+                x: 10px;
+                y: 7.5px;
+                width: 45px;
+                height: 45px;
+                border-radius: 8px;
+                cover: item.cover;
+                show-play: full-hit.has-hover;
+            }
+            Text {
+                x: 66px;
+                y: 12px;
+                width: parent.width - 76px;
+                text: item.title;
+                color: white;
+                font-size: 16px;
+                overflow: elide;
+            }
+            full-hit := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.card(item.kind, item.index); }
+            }
+            ArtistTextLink {
+                x: 66px; y: 33px;
+                width: parent.width - 76px;
+                name: item.subtitle;
+                opened => { root.track-artist(item.index); }
+            }
+        }
+    }
+    if (shelf.kind == 10 || shelf.kind == 11) && shelf.cards.length > 0 : Rectangle {
+        x: 10px;
+        y: 4px;
+        width: parent.width - 20px;
+        height: 450px;
+        border-radius: 4px;
+        clip: true;
+        background: #303034;
+        if shelf.cards[0].cover.width > 0 : Image {
+            width: parent.width;
+            height: parent.height;
+            source: shelf.cards[0].cover;
+            image-fit: ImageFit.cover;
+        }
+        Rectangle { background: @linear-gradient(180deg, #25252500 0%, #25252500 55%, #252525 100%); }
+        Rectangle { background: @linear-gradient(90deg, #25252500 0%, #25252500 70%, #25252599 100%); }
+        if shelf.kind == 11 : Text {
+            x: 30px;
+            y: parent.height - 151px;
+            width: parent.width - 60px;
+            text: shelf.cards[0].subtitle;
+            color: #ffffffb3;
+            font-size: 14px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            x: 30px;
+            y: parent.height - 140px;
+            height: 64px;
+            width: parent.width - 60px;
+            text: shelf.cards[0].title;
+            color: white;
+            font-size: shelf.kind == 11 ? 40px : 50px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        if shelf.actions.length > 0 : ScrollView {
+            x: 30px;
+            y: parent.height - 66px;
+            width: parent.width - 60px;
+            height: 54px;
+            vertical-scrollbar-policy: always-off;
+            content-width: max(self.visible-width, artist-buttons.preferred-width);
+            artist-buttons := HorizontalLayout {
+                spacing: 10px;
+                for label[index] in shelf.actions : Rectangle {
+                    width: max(shelf.kind == 11 ? 200px : 170px, artist-label.preferred-width + 40px);
+                    height: 45px;
+                    border-radius: 8px;
+                    background: artist-hit.has-hover ? #ffffff33 : #ffffff1f;
+                    artist-label := Text {
+                        x: 20px;
+                        width: parent.width - 40px;
+                        height: parent.height;
+                        text: label;
+                        color: white;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    artist-hit := TouchArea {
+                        enabled: shelf.kind != 11 || label != "Секунду…";
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.action(index); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component LyricsPane inherits Rectangle {
+    in property <[string]> rows;
+    in property <[LyricWord]> words;
+    in property <int> active: -1;
+    in property <string> message;
+    in property <bool> timed;
+    in property <float> fill;
+    in property <int> source;
+    in property <string> provider;
+    in property <int> pause-row: -1;
+    in property <float> pause-fill: 0.0;
+    callback close();
+    callback seek-line(int);
+    callback choose-source(int);
+    private property <length> row-height: 62px;
+    private property <length> lyric-scroll;
+    private property <bool> reading;
+    animate lyric-scroll {
+        duration: root.reading ? 0ms : 500ms;
+        easing: cubic-bezier(0.0, 0.0, 0.5, 1.0);
+    }
+    changed lyric-scroll => {
+        if !root.reading { lines.content-y = root.lyric-scroll; }
+    }
+    function active-is-visible() -> bool {
+        let center = (root.active + 0.5) * root.row-height + lines.content-y;
+        return root.active >= 0 && center >= 0px && center < lines.visible-height;
+    }
+    function follow-row(index: int) {
+        root.lyric-scroll = -max(0px, min(lines.content-height - lines.visible-height,
+            index * root.row-height - lines.visible-height * 0.45));
+    }
+    function resume-following(index: int) {
+        resume-scroll.stop();
+        root.lyric-scroll = lines.content-y;
+        root.reading = false;
+        root.follow-row(index);
+    }
+    resume-scroll := Timer {
+        interval: 3s;
+        running: false;
+        triggered => {
+            self.stop();
+            if root.active-is-visible() { root.resume-following(root.active); }
+        }
+    }
+    background: #292929;
+    border-radius: 8px;
+    TouchArea {}
+    changed active => {
+        if self.active < 0 {
+            root.resume-following(0);
+        } else if !root.reading {
+            root.follow-row(self.active);
+        } else if !root.active-is-visible() {
+            resume-scroll.stop();
+        }
+    }
+    init => {
+        if root.active >= 0 { root.follow-row(root.active); }
+    }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            IconButton {
+                glyph: "\u{E711}";
+                label: "Закрыть текст песни";
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                surface: #ffffff0b;
+                clicked => { root.close(); }
+            }
+            Text { text: "Текст трека"; color: white; font-size: 18px; vertical-alignment: center; horizontal-stretch: 1; }
+            if root.reading && root.active >= 0 : Button {
+                text: "К текущей строке";
+                clicked => { root.resume-following(root.active); }
+            }
+            ComboBox {
+                width: 106px;
+                model: ["Auto", "VK", "Genius", "LRCLib"];
+                current-index: root.source;
+                selected => { root.choose-source(self.current-index); }
+            }
+        }
+        if root.message != "" : Text { text: root.message; color: #ffffff99; wrap: word-wrap; }
+        lines := ListView {
+            vertical-stretch: 1;
+            scrolled => {
+                if root.timed && root.active >= 0 {
+                    root.reading = true;
+                    root.lyric-scroll = self.content-y;
+                    if root.active-is-visible() {
+                        resume-scroll.restart();
+                    } else {
+                        resume-scroll.stop();
+                    }
+                }
+            }
+            for line[index] in root.rows : lyric-row := Rectangle {
+                height: root.row-height;
+                private property <bool> word-mode: index == root.active && root.timed && root.words.length > 0;
+                private property <float> distance: root.timed && !root.reading && root.active >= 0
+                    ? min(1, abs(index - root.active) * root.row-height
+                        / max(root.row-height, lines.visible-height * (index < root.active ? 0.45 : 0.55))) : 0;
+                private property <length> line-font: 24px * (1 - 0.25 * distance);
+                animate line-font { duration: 500ms; easing: ease-out; }
+                private property <length> word-font: min(line-font, line-font * lyric-row.width / max(1px, measure.preferred-width));
+                measure := Text {
+                    visible: false;
+                    text: line;
+                    font-size: lyric-row.line-font;
+                    font-weight: 600;
+                }
+                space-measure := Text {
+                    visible: false;
+                    text: " ";
+                    font-size: lyric-row.word-font;
+                    font-weight: 600;
+                }
+                if !lyric-row.word-mode : Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    words := Text {
+                        text: line;
+                        width: parent.width;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        color: white;
+                        opacity: !root.timed || line-hit.has-hover ? 1
+                            : index == root.active ? 0.56 : root.reading ? 0.85 : 0.52 - 0.32 * lyric-row.distance;
+                        animate opacity { duration: 500ms; easing: ease-out; }
+                        font-size: lyric-row.line-font;
+                        font-weight: 600;
+                    }
+                    Rectangle {
+                        x: 0;
+                        y: 0;
+                        height: lyric-row.height;
+                        width: index == root.active && root.timed ? min(lyric-row.width, words.preferred-width) * root.fill : 0px;
+                        animate width { duration: 40ms; easing: linear; }
+                        clip: true;
+                        Text {
+                            x: 0;
+                            y: 0;
+                            width: lyric-row.width;
+                            height: lyric-row.height;
+                            text: line;
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            color: white;
+                            font-size: lyric-row.line-font;
+                            font-weight: 600;
+                        }
+                    }
+                }
+                if lyric-row.word-mode : Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    clip: true;
+                    HorizontalLayout {
+                        spacing: 0px;
+                        for word in root.words : word-box := Rectangle {
+                            width: rest-face.preferred-width + (word.space-after ? space-measure.preferred-width : 0px);
+                            height: lyric-row.height;
+                            private property <float> progress: word.fill;
+                            animate progress { duration: 40ms; easing: linear; }
+                            private property <float> pulse: max(0, sin(180deg * progress));
+                            private property <float> emphasis: word.held ? pulse : 0;
+                            private property <length> lift: 1.5px * pulse;
+                            // Пульсация длинного фрагмента не должна перекрывать соседнее слово.
+                            private property <float> scale-room: min(0.15, 4px / max(1px, rest-face.preferred-width));
+                            private property <length> face-size: lyric-row.word-font * (1 + scale-room * emphasis);
+                            private property <length> ink-left: (rest-face.preferred-width - word-base.preferred-width) / 2;
+                            private property <length> edge: min(3px, word-base.preferred-width / 4)
+                                * min(1, 8 * min(progress, 1 - progress));
+                            private property <length> frontier: word-base.preferred-width * progress;
+                            rest-face := Text {
+                                visible: false;
+                                text: word.text;
+                                font-size: lyric-row.word-font;
+                                font-weight: 600;
+                            }
+                            for angle in (word.held && word-box.progress > 0 && word-box.progress < 1 ? [0deg, 90deg, 180deg, 270deg] : []) : Text {
+                                x: word-box.ink-left + 1.7px * cos(angle) * word-box.emphasis;
+                                y: -word-box.lift + 1.7px * sin(angle) * word-box.emphasis;
+                                width: word-base.preferred-width;
+                                height: word-box.height;
+                                text: word.text;
+                                font-size: word-box.face-size;
+                                font-weight: 600;
+                                color: white;
+                                opacity: word-box.emphasis * 0.13;
+                                vertical-alignment: center;
+                            }
+                            word-base := Text {
+                                x: word-box.ink-left;
+                                y: -word-box.lift;
+                                width: self.preferred-width;
+                                height: word-box.height;
+                                text: word.text;
+                                font-size: word-box.face-size;
+                                font-weight: 600;
+                                color: word-box.progress >= 1 ? white : #ffffff8f;
+                                vertical-alignment: center;
+                            }
+                            for band in (word-box.progress > 0 && word-box.progress < 1 ? [0, 1, 2] : []) : Rectangle {
+                                private property <length> left: band == 2 ? 0px : max(0px, word-box.frontier - (band + 1) * word-box.edge);
+                                x: word-box.ink-left + left;
+                                y: 0;
+                                width: band == 2 ? max(0px, word-box.frontier - 2 * word-box.edge)
+                                    : max(0px, min(word-box.edge, word-box.frontier - band * word-box.edge - left));
+                                height: word-box.height;
+                                clip: true;
+                                Text {
+                                    x: -parent.left;
+                                    y: -word-box.lift;
+                                    width: word-base.preferred-width;
+                                    height: word-box.height;
+                                    text: word.text;
+                                    font-size: word-box.face-size;
+                                    font-weight: 600;
+                                    color: band == 2 ? white : band == 1 ? #ffffffd9 : #ffffffb5;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+                if index == root.pause-row : Rectangle {
+                    x: 0;
+                    y: parent.height - 18px;
+                    width: 42px;
+                    height: 10px;
+                    Rectangle {
+                        x: 18px * root.pause-fill;
+                        y: 2px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: white;
+                        opacity: 0.35 + 0.55 * root.pause-fill;
+                        animate opacity { duration: 120ms; easing: linear; }
+                    }
+                    Rectangle {
+                        x: 18px;
+                        y: 2px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: white;
+                        opacity: 0.5 + 0.45 * root.pause-fill;
+                        animate opacity { duration: 120ms; easing: linear; }
+                    }
+                    Rectangle {
+                        x: 36px - 18px * root.pause-fill;
+                        y: 2px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: white;
+                        opacity: 0.35 + 0.55 * root.pause-fill;
+                        animate opacity { duration: 120ms; easing: linear; }
+                    }
+                }
+                line-hit := TouchArea {
+                    enabled: root.timed;
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.resume-following(index);
+                        root.seek-line(index);
+                    }
+                }
+            }
+        }
+        if root.provider != "" : Text { text: root.provider; color: #ffffff99; font-size: 12px; }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Snail X";
+    icon: @image-url("../assets/logo.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 850px;
+    min-height: 620px;
+    default-font-family: "Segoe UI";
+    default-font-size: 14px;
+    background: #202020;
+
+    in property <bool> signed-in;
+    in-out property <bool> tray-prompt;
+    in property <bool> qr-open;
+    in property <image> qr-image;
+    in property <bool> qr-needs-code;
+    in property <string> qr-status;
+    in property <bool> busy;
+    in property <bool> more;
+    in property <int> page;
+    in property <string> profile;
+    in property <string> heading: "Моя музыка";
+    in property <string> description;
+    in property <string> message;
+    in property <[TrackRow]> tracks;
+    in property <[PlaylistRow]> playlists;
+    in property <[ArtistRow]> artists;
+    in property <[HomeShelfRow]> home-shelves;
+    in property <bool> wave-loading;
+    in property <bool> wave-settings-open;
+    in property <string> wave-settings-title;
+    in property <string> wave-settings-subtitle;
+    in property <string> wave-settings-status;
+    in property <[MixChoice]> wave-choices;
+    private property <bool> wave-own-music;
+    in property <[string]> artist-choices;
+    in property <[string]> contacts;
+    in property <image> playlist-cover;
+    in property <int> playlist-origin: 1;
+    in property <bool> can-edit-playlist;
+    in property <bool> can-remove-playlist-track;
+    in property <bool> editor-busy;
+    in property <string> editor-message;
+    in property <bool> picker-open;
+    in property <bool> picker-can-create;
+    in property <int> editor-track-count;
+    in property <bool> picker-busy;
+    in property <bool> picker-more;
+    in property <string> picker-track;
+    in property <string> picker-message;
+    in property <[string]> picker-rows;
+    in-out property <int> editor-mode;
+    in-out property <string> editor-title;
+    in-out property <string> editor-description;
+    in-out property <bool> editor-hidden;
+    in-out property <float> generator-depth: 50;
+    in property <bool> generator-can-cancel;
+    in property <int> active-row: -1;
+    in property <string> now-title;
+    in property <string> now-artist;
+    in property <image> now-cover;
+    in property <bool> now-has-album;
+    in property <bool> now-has-artists;
+    in property <bool> now-liked;
+    in property <bool> like-busy;
+    in property <bool> fullscreen-player;
+    in-out property <bool> lyrics-open;
+    in property <[string]> lyrics-rows;
+    in property <[LyricWord]> lyrics-words;
+    in property <bool> lyrics-timed;
+    in property <float> lyrics-fill;
+    in property <int> lyrics-source;
+    in property <string> lyrics-provider;
+    in property <int> lyrics-active: -1;
+    in property <string> lyrics-message;
+    in property <int> lyrics-pause-row: -1;
+    in property <float> lyrics-pause-fill: 0.0;
+    in property <bool> lyrics-align;
+    in property <bool> align-generate;
+    in property <bool> settings-open;
+    in property <bool> playing;
+    in property <bool> broadcast-active;
+    in property <int> repeat-mode: 1;
+    in property <string> track-time: "0:00";
+    in property <string> track-length: "0:00";
+    in-out property <bool> queue-open;
+    in property <[TrackRow]> queue-rows;
+    in property <int> queue-current: -1;
+    in property <float> progress;
+    in-out property <float> volume: 0.8;
+    private property <bool> pane-open;
+    private property <bool> search-open: root.search-page || root.page == 16;
+    private property <bool> search-page: root.page == 2 || root.page == 11 || root.page == 12 || root.page == 17;
+    private property <int> search-category: root.page == 11 ? 1 : (root.page == 12 ? 2 : 0);
+    in-out property <string> search-query;
+    private property <bool> bar-hover;
+    private property <bool> timeline-hover;
+    private property <bool> timeline-open;
+    function update-timeline() {
+        if root.bar-hover || root.timeline-hover {
+            timeline-close.stop();
+            root.timeline-open = true;
+        } else {
+            timeline-close.restart();
+        }
+    }
+    timeline-close := Timer {
+        interval: 180ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.timeline-open = false;
+        }
+    }
+    changed signed-in => {
+        if !root.signed-in {
+            root.timeline-open = false;
+            root.timeline-hover = false;
+            root.bar-hover = false;
+            root.pane-open = false;
+        }
+    }
+    private property <string> mode-icon: root.repeat-mode == 0 ? "\u{E8B1}" : (root.repeat-mode == 2 ? "\u{E8ED}" : "\u{E8EE}");
+    private property <string> mode-label: root.repeat-mode == 0 ? "Перемешать" : (root.repeat-mode == 2 ? "Повтор одного трека" : "Повтор всех треков");
+
+    callback token-login(string);
+    callback import-login();
+    callback qr-login();
+    callback qr-submit(string);
+    callback qr-back();
+    callback exit();
+    callback tray-close-choice(bool);
+    callback logout();
+    callback open-accounts();
+    callback switch-account(string);
+    callback add-account();
+    callback forget-account(string);
+    in property <[AccountRow]> accounts;
+    in property <string> accounts-message;
+    in-out property <bool> accounts-open;
+    callback navigate(int);
+    callback search(string, int);
+    callback open-artist(int);
+    callback open-artist-tracks();
+    callback start-wave(bool);
+    callback wave-settings();
+    callback wave-setting-changed(int, bool);
+    callback close-wave-settings();
+    callback apply-wave-settings(bool);
+    callback open-settings();
+    callback close-settings();
+    callback toggle-lyrics-align(bool);
+    callback toggle-align-generate(bool);
+    callback home-card(int, int);
+    callback home-action(int, int);
+    callback home-concert-purchase(int);
+    callback home-merch-favorite(int);
+    callback home-merch-share(int);
+    callback home-banner-selected(int, int);
+    callback home-visible(int, int);
+    callback open-track-artists(int);
+    callback open-queue-track-artists(int);
+    callback choose-track-artist(int);
+    callback close-artist-picker();
+    callback artists-visible(int, int);
+    callback open-playlist(int);
+    callback open-track-album(int);
+    callback open-similar-tracks(int);
+    callback pick-playlist(int);
+    callback picker-close();
+    callback picker-load();
+    callback picker-create();
+    callback picker-add(int);
+    callback go-back();
+    callback playlist-visible(int, int);
+    callback tracks-visible(int, int);
+    callback open-contact(int);
+    callback edit-playlist(bool);
+    callback save-playlist(string, string, bool);
+    callback open-generator();
+    callback generate-playlist(string, string, bool, int);
+    callback cancel-generator();
+    callback delete-playlist();
+    callback load-more();
+    callback play(int);
+    callback add-track(int);
+    callback remove-track(int);
+    callback toggle-now-like();
+    callback confirm-track-removal();
+    callback remove-selected-tracks();
+    callback close-removal-result();
+    callback play-queued(int);
+    callback copy-track-link(int);
+    callback download-track(int, bool);
+    callback download-collection();
+    callback download-selection(bool);
+    callback pick-playlist-for-selection();
+    callback add-selection-to-library();
+    callback toggle-track-selection(int, bool);
+    callback clear-track-selection();
+    callback cancel-download();
+    callback pause-download();
+    callback remove-download(int);
+    callback toggle-track-dislike(int);
+    callback toggle-skip-artist(int);
+    in property <bool> now-disliked;
+    in property <bool> now-skip-artist;
+    in property <bool> download-busy;
+    in property <bool> download-stopping;
+    in property <bool> download-can-pause;
+    in property <bool> download-paused;
+    in property <[string]> pending-downloads;
+    in property <[string]> download-history;
+    in-out property <bool> download-list-open;
+    in-out property <string> download-status;
+    in property <bool> has-download-folder;
+    in property <int> selected-track-count;
+    in-out property <bool> track-pick-mode;
+    callback cycle-repeat();
+    callback previous();
+    callback next();
+    callback pause();
+    callback toggle-broadcast();
+    callback seek(float);
+    callback seek-lyric(int);
+    callback choose-lyrics-source(int);
+    callback lyrics-visibility-changed();
+    changed lyrics-open => { root.lyrics-visibility-changed(); }
+    callback volume-changed(float);
+    callback toggle-fullscreen();
+    callback toggle-lyrics();
+
+    if !root.signed-in && !root.qr-open : Login {
+        busy: root.busy;
+        message: root.message;
+        has-accounts: root.accounts.length > 0;
+        open-accounts => { root.open-accounts(); }
+        token-login(value) => { root.token-login(value); }
+        import-login => { root.import-login(); }
+        qr-login => { root.qr-login(); }
+        cancel => { root.exit(); }
+    }
+
+    if !root.signed-in && root.qr-open : QrLogin {
+        code: root.qr-image;
+        needs-code: root.qr-needs-code;
+        status: root.qr-status;
+        refresh => { root.qr-login(); }
+        submit(value) => { root.qr-submit(value); }
+        back => { root.qr-back(); }
+    }
+
+    if root.signed-in && !root.fullscreen-player : VerticalLayout {
+        spacing: 0px;
+        Rectangle {
+        vertical-stretch: 1;
+            HorizontalLayout {
+                VerticalLayout {
+                    width: root.pane-open ? 240px : 48px;
+                    padding: 4px;
+                    NavItem {
+                        label: "Меню";
+                        glyph: "\u{E700}";
+                        compact: !root.pane-open;
+                        clicked => { root.pane-open = !root.pane-open; }
+                    }
+                    NavItem { glyph: "\u{E80F}"; label: "Главная"; compact: !root.pane-open; selected: root.page == 14 || root.page == 15 || (root.page == 3 && (root.playlist-origin == 14 || root.playlist-origin == 15)); clicked => { root.navigate(14); } }
+                    NavItem { glyph: "\u{EC4F}"; label: "Моя музыка"; compact: !root.pane-open; selected: root.page == 0; clicked => { root.navigate(0); } }
+                    NavItem { glyph: "\u{E93C}"; label: "Мои плейлисты"; compact: !root.pane-open; selected: root.page == 1 || (root.page == 3 && root.playlist-origin == 1); clicked => { root.navigate(1); } }
+                    NavItem { glyph: "\u{EB51}"; label: "Плейлисты"; compact: !root.pane-open; selected: root.page == 4 || (root.page == 3 && root.playlist-origin == 4); clicked => { root.navigate(4); } }
+                    NavItem { glyph: "\u{E716}"; label: "Музыка друзей"; compact: !root.pane-open; selected: root.page == 5 || root.page == 8; clicked => { root.navigate(5); } }
+                    NavItem { glyph: "\u{E8F2}"; label: "Вложения"; compact: !root.pane-open; selected: root.page == 6 || root.page == 9; clicked => { root.navigate(6); } }
+                    NavItem { glyph: "\u{EC32}"; label: "Для Вас"; compact: !root.pane-open; selected: root.page == 7; clicked => { root.navigate(7); } }
+                    Rectangle { height: 1px; background: #ffffff18; }
+                    NavItem {
+                        glyph: "\u{E721}";
+                        label: "Поиск";
+                        compact: !root.pane-open;
+                        selected: root.search-open || root.page == 13 || root.page == 18 || (root.page == 3 && (root.playlist-origin == 11 || root.playlist-origin == 13));
+                        clicked => {
+                            if !root.search-open { root.navigate(16); }
+                            if root.search-open { search-field.focus(); }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    if root.pane-open : Text {
+                        text: root.profile;
+                        color: #ffffffc0;
+                        overflow: elide;
+                    }
+                    NavItem {
+                        glyph: "\u{E77B}";
+                        label: "Аккаунты";
+                        compact: !root.pane-open;
+                        selected: root.accounts-open;
+                        clicked => { root.open-accounts(); }
+                    }
+                    NavItem {
+                        glyph: "\u{E713}";
+                        label: "Настройки";
+                        compact: !root.pane-open;
+                        selected: root.settings-open;
+                        clicked => { root.open-settings(); }
+                    }
+                    NavItem {
+                        glyph: "\u{E7E8}";
+                        label: "Выйти";
+                        compact: !root.pane-open;
+                        clicked => { root.logout(); }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: #252525;
+                    border-radius: 8px;
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 15px;
+                        spacing: 8px;
+                        HorizontalLayout {
+                            visible: root.search-open;
+                            height: self.visible ? 40px : 0px;
+                            padding-left: 5px;
+                            padding-right: 5px;
+                            search-field := LineEdit {
+                                vertical-stretch: 1;
+                                text <=> root.search-query;
+                                placeholder-text: "Поиск музыки, плейлистов, исполнителей";
+                                accepted(query) => { root.search(query, root.search-category); }
+                            }
+                            IconButton {
+                                glyph: "\u{E721}";
+                                label: "Найти";
+                                clicked => { root.search(root.search-query, root.search-category); }
+                            }
+                        }
+                        if root.page != 14 : HorizontalLayout {
+                            height: 52px;
+                            spacing: 12px;
+                            if root.page == 3 || root.page >= 15 || (root.page >= 8 && root.page <= 13 && !root.search-page) : Button {
+                                text: "←";
+                                clicked => { root.go-back(); }
+                            }
+                            Text {
+                                text: root.heading;
+                                color: white;
+                                font-size: 26px;
+                                font-weight: 700;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if root.page == 13 : Button {
+                                text: "Все треки";
+                                enabled: !root.busy;
+                                clicked => { root.open-artist-tracks(); }
+                            }
+                            if root.page == 0 && root.tracks.length > 0 : Button {
+                                text: "Сгенерировать плейлист";
+                                clicked => { root.open-generator(); }
+                            }
+                            if root.tracks.length > 0 && !root.track-pick-mode && root.selected-track-count == 0 : IconButton {
+                                glyph: "\u{E8B3}";
+                                label: "Выбрать треки";
+                                clicked => { root.track-pick-mode = true; }
+                            }
+                            if root.selected-track-count > 0 : Button {
+                                text: "В плейлист";
+                                clicked => { root.pick-playlist-for-selection(); }
+                            }
+                            if root.selected-track-count > 0 : Button {
+                                text: "Скачать выбранное (" + root.selected-track-count + ")";
+                                clicked => { root.download-selection(false); }
+                            }
+                            if root.track-pick-mode || root.selected-track-count > 0 : IconButton {
+                                glyph: "\u{E711}";
+                                label: "Снять выделение";
+                                clicked => { root.clear-track-selection(); }
+                            }
+                        }
+                        if root.download-status != "" || root.pending-downloads.length > 0 : HorizontalLayout {
+                            height: 38px;
+                            spacing: 8px;
+                            Text {
+                                text: root.download-paused ? "Пауза между треками · " + root.download-status : root.download-status;
+                                color: #ffffffdc;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            if root.download-list-open || root.pending-downloads.length > 0 || root.download-history.length > 0 || root.download-busy : Button {
+                                text: root.pending-downloads.length > 0
+                                    ? "Загрузки (" + root.pending-downloads.length + ")"
+                                    : "Загрузки";
+                                primary: root.download-list-open;
+                                clicked => { root.download-list-open = !root.download-list-open; }
+                            }
+                            if root.download-busy && root.download-can-pause && !root.download-stopping : Button {
+                                text: root.download-paused ? "Продолжить" : "Пауза";
+                                clicked => { root.pause-download(); }
+                            }
+                            if root.download-busy : Button {
+                                text: "Отменить";
+                                enabled: !root.download-stopping;
+                                clicked => { root.cancel-download(); }
+                            }
+                            if !root.download-busy && root.pending-downloads.length == 0 : IconButton {
+                                glyph: "\u{E711}";
+                                label: "Закрыть статус скачивания";
+                                clicked => { root.download-status = ""; root.download-list-open = false; }
+                            }
+                        }
+                        if root.download-list-open : ScrollView {
+                            height: min(200px, max(40px, (root.pending-downloads.length + root.download-history.length) * 40px));
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                width: parent.width;
+                                if root.pending-downloads.length + root.download-history.length == 0 : Text {
+                                    text: "Ожидающих и завершённых загрузок пока нет";
+                                    color: #ffffffb3;
+                                    height: 40px;
+                                    vertical-alignment: center;
+                                }
+                                for title[index] in root.pending-downloads : HorizontalLayout {
+                                    height: 40px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: "В очереди · " + title;
+                                        color: #ffffffdc;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    IconButton {
+                                        glyph: "\u{E711}";
+                                        label: "Убрать из очереди";
+                                        clicked => { root.remove-download(index); }
+                                    }
+                                }
+                                for result in root.download-history : Text {
+                                    text: result;
+                                    color: #ffffffb3;
+                                    height: 40px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        if root.search-page : HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Button {
+                                text: "Треки";
+                                primary: root.page == 2;
+                                clicked => { if root.page != 2 { root.search(root.search-query, 0); } }
+                            }
+                            Button {
+                                text: "Плейлисты и альбомы";
+                                primary: root.page == 11;
+                                clicked => { if root.page != 11 { root.search(root.search-query, 1); } }
+                            }
+                            Button {
+                                text: "Исполнители";
+                                primary: root.page == 12;
+                                clicked => { if root.page != 12 { root.search(root.search-query, 2); } }
+                            }
+                        }
+                        if root.page >= 14 && root.page <= 17 : home := ScrollView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+                            private property <length> shelf-top: root.page == 14 ? 328px : 0px;
+                            private property <int> shelf-end: root.home-shelves.length == 0 ? 0 : root.home-shelves[root.home-shelves.length - 1].offset + root.home-shelves[root.home-shelves.length - 1].extent;
+                            content-height: self.shelf-top + self.shelf-end * 1px + 20px;
+                            property <int> first-shelf: max(0, floor((-self.content-y - self.shelf-top) / 1px));
+                            property <int> last-shelf: min(self.shelf-end, max(0, ceil((self.visible-height - self.content-y - self.shelf-top) / 1px)));
+                            init => { root.home-visible(self.first-shelf, self.last-shelf); }
+                            changed first-shelf => { root.home-visible(self.first-shelf, self.last-shelf); }
+                            changed last-shelf => { root.home-visible(self.first-shelf, self.last-shelf); }
+                            if root.page == 14 : Rectangle {
+                                x: 0;
+                                y: 8px;
+                                width: home.visible-width;
+                                height: 300px;
+                                border-radius: 10px;
+                                clip: true;
+                                Rectangle {
+                                    background: @linear-gradient(225deg, #eb54bd 0%, #0077ff 40%, #0077ff 55%, #13c286 100%);
+                                }
+                                Rectangle {
+                                    background: @linear-gradient(180deg, #25252500 0%, #25252500 55%, #252525 96%);
+                                }
+                                Rectangle {
+                                    background: @linear-gradient(225deg, #25252500 0%, #25252500 30%, #252525d9 100%);
+                                }
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        IconButton {
+                                            width: 75px;
+                                            height: 75px;
+                                            border-radius: 37.5px;
+                                            surface: #282a32d9;
+                                            icon-size: 30px;
+                                            glyph: "\u{E768}";
+                                            label: root.wave-loading ? "Загружаем треки" : "Запустить Мою волну";
+                                            enabled: !root.wave-loading;
+                                            clicked => { root.start-wave(root.wave-own-music); }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.wave-own-music ? "Слушать мои треки" : "Слушать VK микс";
+                                        color: white;
+                                        font-size: 40px;
+                                        horizontal-alignment: center;
+                                    }
+                                    if !root.wave-own-music : HorizontalLayout {
+                                        alignment: center;
+                                        Button { width: 200px; height: 30px; text: "Настроить"; clicked => { root.wave-settings(); } }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 300px;
+                                            height: 34px;
+                                            background: #1d25356b;
+                                            border-radius: 8px;
+                                            HorizontalLayout {
+                                                padding: 2px;
+                                                spacing: 2px;
+                                                Button { horizontal-stretch: 1; text: "VK Микс"; primary: !root.wave-own-music; clicked => { root.wave-own-music = false; } }
+                                                Button { horizontal-stretch: 1; text: "Моя музыка"; primary: root.wave-own-music; clicked => { root.wave-own-music = true; } }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.wave-loading ? "Загружаем треки…" : (root.wave-own-music
+                                            ? "Любимые треки из Вашей коллекции" : "Музыкальные рекомендации для Вас");
+                                        color: #ffffffcc;
+                                        font-size: 20px;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                            for shelf[shelf-index] in root.home-shelves : ShelfView {
+                                x: 0;
+                                y: home.shelf-top + shelf.offset * 1px;
+                                width: home.visible-width;
+                                height: shelf.extent * 1px;
+                                shelf: shelf;
+                                active-track: root.active-row;
+                                card(kind, index) => { root.home-card(kind, index); }
+                                track-artist(index) => { root.open-track-artists(index); }
+                                action(index) => { root.home-action(shelf-index, index); }
+                                purchase(index) => { root.home-concert-purchase(index); }
+                                favorite-product(index) => { root.home-merch-favorite(index); }
+                                share-product(index) => { root.home-merch-share(index); }
+                                banner-selected(index) => { root.home-banner-selected(shelf-index, index); }
+                            }
+                        }
+                        if root.page == 12 : artist-list := ListView {
+                            vertical-stretch: 1;
+                            property <int> first-cover: max(0, floor(-self.content-y / 64px) - 2);
+                            property <int> last-cover: min(root.artists.length, ceil((self.visible-height - self.content-y) / 64px) + 2);
+                            init => { root.artists-visible(self.first-cover, self.last-cover); }
+                            changed first-cover => { root.artists-visible(self.first-cover, self.last-cover); }
+                            changed last-cover => { root.artists-visible(self.first-cover, self.last-cover); }
+                            for artist[index] in root.artists : Rectangle {
+                                height: 64px;
+                                border-radius: 4px;
+                                background: artist-hit.has-hover ? #ffffff12 : transparent;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    spacing: 12px;
+                                    Artwork { width: 48px; height: 48px; border-radius: 24px; cover: artist.cover; }
+                                    Text { text: artist.name; color: white; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                                }
+                                artist-hit := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.open-artist(index); }
+                                }
+                            }
+                        }
+                        if root.page == 13 && root.home-shelves.length > 0 : artist-shelves := ScrollView {
+                            vertical-stretch: 1;
+                            content-width: self.visible-width;
+                            private property <int> shelf-end: root.home-shelves.length == 0 ? 0 : root.home-shelves[root.home-shelves.length - 1].offset + root.home-shelves[root.home-shelves.length - 1].extent;
+                            content-height: self.shelf-end * 1px + 20px;
+                            property <int> first-shelf: max(0, floor(-self.content-y / 1px));
+                            property <int> last-shelf: min(self.shelf-end, max(0, ceil((self.visible-height - self.content-y) / 1px)));
+                            init => { root.home-visible(self.first-shelf, self.last-shelf); }
+                            changed first-shelf => { root.home-visible(self.first-shelf, self.last-shelf); }
+                            changed last-shelf => { root.home-visible(self.first-shelf, self.last-shelf); }
+                            for shelf[shelf-index] in root.home-shelves : ShelfView {
+                                x: 0;
+                                y: shelf.offset * 1px;
+                                width: parent.width;
+                                height: shelf.extent * 1px;
+                                shelf: shelf;
+                                active-track: root.active-row;
+                                card(kind, index) => { root.home-card(kind, index); }
+                                track-artist(index) => { root.open-track-artists(index); }
+                                action(index) => { root.home-action(shelf-index, index); }
+                                purchase(index) => { root.home-concert-purchase(index); }
+                                favorite-product(index) => { root.home-merch-favorite(index); }
+                                share-product(index) => { root.home-merch-share(index); }
+                                banner-selected(index) => { root.home-banner-selected(shelf-index, index); }
+                            }
+                        }
+                        if root.page == 13 && root.home-shelves.length == 0 : HorizontalLayout {
+                            height: 114px;
+                            alignment: start;
+                            spacing: 16px;
+                            Artwork { width: 114px; height: 114px; border-radius: 57px; cover: root.playlist-cover; }
+                            if root.tracks.length > 0 : Button {
+                                text: "Воспроизвести";
+                                clicked => { root.play(0); }
+                            }
+                        }
+                        if root.page == 13 && root.playlists.length > 0 && root.home-shelves.length == 0 : ScrollView {
+                            height: 54px;
+                            vertical-scrollbar-policy: always-off;
+                            content-width: max(self.visible-width, root.playlists.length * 188px);
+                            HorizontalLayout {
+                                width: parent.width;
+                                height: 40px;
+                                spacing: 8px;
+                                alignment: start;
+                                for item[index] in root.playlists : Button {
+                                    width: 180px;
+                                    text: item.title;
+                                    clicked => { root.open-playlist(index); }
+                                }
+                            }
+                        }
+                        if !root.search-page && root.page != 3 && root.page != 10 && root.description != "" : Text { text: root.description; color: #ffffffb3; wrap: word-wrap; }
+                        if root.page == 3 || root.page == 10 : Rectangle {
+                            height: 200px;
+                            Artwork { x: 0; width: 200px; height: 200px; cover: root.playlist-cover; }
+                            VerticalLayout {
+                                x: 215px;
+                                width: parent.width - self.x;
+                                alignment: start;
+                                spacing: 12px;
+                                if root.description != "" : Text { text: root.description; color: #ffffffb3; wrap: word-wrap; }
+                                if root.tracks.length > 0 : HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Button {
+                                        width: 170px;
+                                        text: "Воспроизвести";
+                                        clicked => { root.play(0); }
+                                    }
+                                    if root.page == 3 : Button {
+                                        width: 130px;
+                                        text: "Скачать";
+                                        clicked => { root.download-collection(); }
+                                    }
+                                    if root.page == 3 : Button {
+                                        text: "Сгенерировать плейлист";
+                                        clicked => { root.open-generator(); }
+                                    }
+                                }
+                                if root.can-edit-playlist : HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Button { text: "Редактировать"; clicked => { root.edit-playlist(false); } }
+                                    Button {
+                                        text: "Удалить";
+                                        clicked => {
+                                            root.editor-mode = 3;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == 1 || root.page == 4 || root.page == 11 : grid := ScrollView {
+                            vertical-stretch: 1;
+                            property <int> columns: max(1, floor((self.visible-width + 7px) / 207px));
+                            property <int> first-cover: max(0, floor(-self.content-y / 266px) - 1) * self.columns;
+                            property <int> last-cover: min(root.playlists.length, (ceil((self.visible-height - self.content-y) / 266px) + 1) * self.columns);
+                            init => { root.playlist-visible(self.first-cover, self.last-cover); }
+                            changed first-cover => { root.playlist-visible(self.first-cover, self.last-cover); }
+                            changed last-cover => { root.playlist-visible(self.first-cover, self.last-cover); }
+                            content-width: self.visible-width;
+                            content-height: ceil(root.playlists.length / self.columns) * 266px;
+                            for item[index] in root.playlists : Rectangle {
+                                x: mod(index, grid.columns) * 207px;
+                                y: floor(index / grid.columns) * 266px;
+                                width: 200px;
+                                height: 260px;
+                                border-radius: 8px;
+                                background: open.has-hover ? #ffffff12 : transparent;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    Rectangle {
+                                        height: 180px;
+                                        Artwork { cover: item.cover; }
+                                        if item.year != "" : Rectangle {
+                                            x: 4px;
+                                            y: parent.height - self.height - 4px;
+                                            width: 48px;
+                                            height: 28px;
+                                            border-radius: 6px;
+                                            background: #242424e6;
+                                            Text {
+                                                text: item.year;
+                                                color: white;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                    Rectangle { height: 8px; }
+                                    Text { text: item.title; color: white; height: 20px; overflow: elide; }
+                                    Rectangle { height: 4px; }
+                                    Text { text: item.subtitle; color: #ffffff99; font-size: 12px; overflow: elide; }
+                                }
+                                open := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open-playlist(index); } }
+                            }
+                        }
+                        if root.page == 5 || root.page == 6 : ListView {
+                            vertical-stretch: 1;
+                            for name[index] in root.contacts : NavItem {
+                                glyph: root.page == 5 ? "\u{E77B}" : "\u{E8BD}";
+                                label: name;
+                                clicked => { root.open-contact(index); }
+                            }
+                        }
+                        if root.page == 0 || root.page == 2 || root.page == 3 || root.page == 18 || (root.page >= 7 && root.page <= 13 && root.page != 11 && root.page != 12 && !(root.page == 13 && root.home-shelves.length > 0)) : ListView {
+                            vertical-stretch: 1;
+                            property <int> first-cover: max(0, floor(-self.content-y / 60px) - 2);
+                            property <int> last-cover: min(root.tracks.length, ceil((self.visible-height - self.content-y) / 60px) + 2);
+                            init => { root.tracks-visible(self.first-cover, self.last-cover); }
+                            changed first-cover => { root.tracks-visible(self.first-cover, self.last-cover); }
+                            changed last-cover => { root.tracks-visible(self.first-cover, self.last-cover); }
+                            for track[index] in root.tracks : Rectangle {
+                                width: parent.width;
+                                height: 60px;
+                                border-radius: 4px;
+                                background: track.selected ? #2787f529 : root.active-row == index ? #ffffff18 : (hit.has-hover ? #ffffff0d : transparent);
+                                hit := TouchArea {
+                                    private property <bool> select-on-click;
+                                    private property <bool> extend-selection;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        if root.track-pick-mode || self.select-on-click {
+                                            root.toggle-track-selection(index, self.extend-selection);
+                                        } else {
+                                            root.play(index);
+                                        }
+                                    }
+                                    pointer-event(event) => {
+                                        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                                            self.select-on-click = event.modifiers.control || event.modifiers.shift;
+                                            self.extend-selection = event.modifiers.shift;
+                                        }
+                                        if event.kind == PointerEventKind.up && event.button == PointerEventButton.right {
+                                            track-actions.show-menu();
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 9px;
+                                    padding-right: 12px;
+                                    spacing: 12px;
+                                    if root.track-pick-mode || root.selected-track-count > 0 : CheckBox {
+                                        checked: track.selected;
+                                        toggled => { root.toggle-track-selection(index, false); }
+                                    }
+                                    Artwork {
+                                        width: 45px;
+                                        height: 45px;
+                                        border-radius: 5px;
+                                        cover: track.cover;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text { text: track.title; font-size: 16px; color: white; overflow: elide; }
+                                        ArtistTextLink {
+                                            name: track.artist;
+                                            font-size: 11px;
+                                            opened => { root.open-track-artists(index); }
+                                        }
+                                    }
+                                    Text { text: track.duration; color: #ffffffa0; vertical-alignment: center; }
+                                    Rectangle {
+                                        width: 32px;
+                                        IconButton {
+                                            width: 32px;
+                                            height: 32px;
+                                            glyph: root.page == 0 ? "\u{E74D}" : (track.saved ? "\u{E73E}" : "\u{E710}");
+                                            label: root.page == 0 ? "Убрать из моей музыки" : "Добавить к себе";
+                                            enabled: !root.busy && (root.page == 0 || !track.saved);
+                                            clicked => {
+                                                if root.page == 0 { root.remove-track(index); }
+                                                else { root.add-track(index); }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 35px;
+                                        track-actions := TrackActions {
+                                            has-album: track.has-album;
+                                            has-artists: track.has-artists;
+                                            can-remove: root.can-remove-playlist-track;
+                                            can-remove-library: root.page == 0;
+                                            has-download-folder: root.has-download-folder;
+                                            disliked: track.disliked;
+                                            can-skip-artist: track.artist != "";
+                                            skipped-artist: track.skipped-artist;
+                                            track-selected: track.selected;
+                                            library-busy: root.like-busy;
+                                            download(reuse-folder) => { root.download-track(index, reuse-folder); }
+                                            download-selected(reuse-folder) => { root.download-selection(reuse-folder); }
+                                            add-selected-to-playlist => { root.pick-playlist-for-selection(); }
+                                            add-selected-to-library => { root.add-selection-to-library(); }
+                                            clear-selection => { root.clear-track-selection(); }
+                                            toggle-dislike => { root.toggle-track-dislike(index); }
+                                            toggle-skip-artist => { root.toggle-skip-artist(index); }
+                                            copy-link => { root.copy-track-link(index); }
+                                            open-album => { root.open-track-album(index); }
+                                            open-artists => { root.open-track-artists(index); }
+                                            add-to-playlist => { root.pick-playlist(index); }
+                                            show-similar => { root.open-similar-tracks(index); }
+                                            remove-from-playlist => { root.remove-track(index); }
+                                            remove-selected => { root.remove-selected-tracks(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == 1 : HorizontalLayout {
+                            alignment: end;
+                            Button { text: "Создать плейлист"; clicked => { root.edit-playlist(true); } }
+                        }
+                        if root.more : Button {
+                            text: "Загрузить ещё";
+                            enabled: !root.busy;
+                            clicked => { root.load-more(); }
+                        }
+                        if root.message != "" : Text { text: root.message; color: #ffffffb3; overflow: elide; }
+                    }
+                }
+            }
+            if root.lyrics-open : LyricsPane {
+                rows: root.lyrics-rows;
+                words: root.lyrics-words;
+                active: root.lyrics-active;
+                message: root.lyrics-message;
+                timed: root.lyrics-timed;
+                fill: root.lyrics-fill;
+                source: root.lyrics-source;
+                provider: root.lyrics-provider;
+                pause-row: root.lyrics-pause-row;
+                pause-fill: root.lyrics-pause-fill;
+                choose-source(value) => { root.choose-lyrics-source(value); }
+                close => { root.toggle-lyrics(); }
+                seek-line(index) => { root.seek-lyric(index); }
+            }
+            if root.queue-open && !root.lyrics-open : Rectangle {
+                background: #292929;
+                TouchArea {}
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        Text { text: "Очередь"; color: white; font-size: 18px; vertical-alignment: center; horizontal-stretch: 1; }
+                        IconButton {
+                            glyph: "\u{E711}";
+                            label: "Закрыть очередь";
+                            width: 36px;
+                            height: 36px;
+                            border-radius: 18px;
+                            surface: #ffffff0b;
+                            clicked => { root.queue-open = false; }
+                        }
+                    }
+                    if root.queue-rows.length == 0 : Text {
+                        text: "Очередь пуста";
+                        color: #ffffff99;
+                        vertical-alignment: center;
+                        vertical-stretch: 1;
+                    }
+                    if root.queue-rows.length > 0 : ListView {
+                        vertical-stretch: 1;
+                        for row[index] in root.queue-rows : Rectangle {
+                            height: 50px;
+                            background: root.queue-current == index || pointer.has-hover ? #ffffff12 : transparent;
+                            border-radius: 4px;
+                            pointer := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.play-queued(index); } }
+                            VerticalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                alignment: center;
+                                Text { text: row.title; color: white; overflow: elide; }
+                                ArtistTextLink {
+                                    name: row.artist;
+                                    opened => { root.open-queue-track-artists(index); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 72px;
+            background: #262626;
+            TouchArea {
+                changed has-hover => {
+                    root.bar-hover = self.has-hover;
+                    root.update-timeline();
+                }
+            }
+            Rectangle {
+                x: 0;
+                width: parent.width * root.progress;
+                background: #2787f52b;
+            }
+            HorizontalLayout {
+                Rectangle {
+                    width: 75px;
+                    Artwork {
+                        width: 60px;
+                        height: 60px;
+                        cover: root.now-cover;
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            enabled: root.now-title != "";
+                            clicked => { root.toggle-fullscreen(); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    width: 150px;
+                    spacing: 4px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text { text: root.now-title; color: white; overflow: elide; }
+                        ArtistTextLink {
+                            name: root.now-artist;
+                            font-size: 14px;
+                            opened => { root.open-track-artists(-1); }
+                        }
+                    }
+                    Rectangle {
+                        width: 32px;
+                        LikeButton {
+                            x: 0px;
+                            y: (parent.height - self.height) / 2;
+                            width: parent.width;
+                            height: 32px;
+                            liked: root.now-liked;
+                            enabled: root.now-title != "" && !root.like-busy;
+                            clicked => { root.toggle-now-like(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        height: 40px;
+                        alignment: center;
+                        spacing: 8px;
+                        IconButton { glyph: root.mode-icon; label: root.mode-label; clicked => { root.cycle-repeat(); } }
+                        IconButton { glyph: "\u{E100}"; label: "Предыдущий трек"; icon-size: 12px; clicked => { root.previous(); } }
+                        IconButton {
+                            width: 40px;
+                            height: 40px;
+                            glyph: root.playing ? "\u{E103}" : "\u{E102}";
+                            label: root.playing ? "Пауза" : "Воспроизвести";
+                            clicked => { root.pause(); }
+                        }
+                        IconButton { glyph: "\u{E101}"; label: "Следующий трек"; icon-size: 12px; clicked => { root.next(); } }
+                        volume-button := IconButton {
+                            label: "Громкость";
+                            glyph: root.volume == 0 ? "\u{E74F}" : "\u{E995}";
+                            clicked => { volume-popup.show(); }
+                            volume-popup := PopupWindow {
+                                x: (volume-button.width - self.width) / 2;
+                                y: -self.height - 8px;
+                                width: 174px;
+                                height: 42px;
+                                close-policy: close-on-click-outside;
+                                Rectangle {
+                                    border-radius: 8px;
+                                    background: #2c2c2c;
+                                    Slider {
+                                        width: 150px;
+                                        minimum: 0;
+                                        maximum: 1;
+                                        value <=> root.volume;
+                                        changed(value) => { root.volume-changed(value); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 225px;
+                    HorizontalLayout {
+                        height: 30px;
+                        padding-left: 8px;
+                        spacing: 8px;
+                        alignment: start;
+                        IconButton {
+                            width: 30px;
+                            height: 30px;
+                            glyph: "T";
+                            label: "Открыть текст песни";
+                            enabled: root.now-title != "";
+                            clicked => { root.toggle-lyrics(); }
+                        }
+                        IconButton {
+                            width: 30px;
+                            height: 30px;
+                            glyph: "\u{E8FD}";
+                            label: "Посмотреть текущий список воспроизведения";
+                            clicked => { root.lyrics-open = false; root.queue-open = !root.queue-open; }
+                        }
+                        IconButton {
+                            width: 30px;
+                            height: 30px;
+                            icon-size: 12px;
+                            glyph: root.broadcast-active ? "\u{E701}" : "\u{EB5E}";
+                            label: root.broadcast-active ? "Выключить трансляцию в статус VK" : "Транслировать в статус VK";
+                            clicked => { root.toggle-broadcast(); }
+                        }
+                        TrackActions {
+                            width: 30px;
+                            height: 30px;
+                            enabled: root.now-title != "";
+                            has-album: root.now-has-album;
+                            has-artists: root.now-has-artists;
+                            has-download-folder: root.has-download-folder;
+                            disliked: root.now-disliked;
+                            can-skip-artist: root.now-artist != "";
+                            skipped-artist: root.now-skip-artist;
+                            download(reuse-folder) => { root.download-track(-1, reuse-folder); }
+                            toggle-dislike => { root.toggle-track-dislike(-1); }
+                            toggle-skip-artist => { root.toggle-skip-artist(-1); }
+                            copy-link => { root.copy-track-link(-1); }
+                            open-album => { root.open-track-album(-1); }
+                            open-artists => { root.open-track-artists(-1); }
+                            add-to-playlist => { root.pick-playlist(-1); }
+                            show-similar => { root.open-similar-tracks(-1); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if root.signed-in && !root.fullscreen-player && root.now-title != "" && root.timeline-open : Rectangle {
+        x: 0;
+        y: root.height - 127px;
+        width: root.width;
+        height: 55px;
+        TouchArea {
+            changed has-hover => {
+                root.timeline-hover = self.has-hover;
+                root.update-timeline();
+            }
+        }
+        Rectangle {
+            x: 10px;
+            y: 4px;
+            width: parent.width - 20px;
+            height: 39px;
+            background: #2c2c2c;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                Text { text: root.track-time; color: white; vertical-alignment: center; }
+                Slider {
+                    accessible-label: "Позиция трека";
+                    horizontal-stretch: 1;
+                    minimum: 0;
+                    maximum: 1;
+                    step: 0.005;
+                    value: root.progress;
+                    changed(value) => { root.seek(value); }
+                }
+                Text { text: root.track-length; color: white; vertical-alignment: center; }
+            }
+        }
+    }
+    if root.signed-in && root.fullscreen-player : full-player := Rectangle {
+        background: #181818;
+        full-focus := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.toggle-fullscreen();
+                    return accept;
+                }
+                reject
+            }
+        }
+        init => { full-focus.focus(); }
+        Button {
+            x: 24px;
+            y: 24px;
+            text: "← Свернуть плеер";
+            clicked => { root.toggle-fullscreen(); }
+        }
+        VerticalLayout {
+            width: min(600px, parent.width - 80px - (root.lyrics-open ? 320px : 0px));
+            x: (parent.width - self.width - (root.lyrics-open ? 320px : 0px)) / 2;
+            height: self.preferred-height;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: center;
+                Artwork {
+                    width: min(400px, max(150px, full-player.height - 260px));
+                    height: self.width;
+                    cover: root.now-cover;
+                }
+            }
+            Text {
+                text: root.now-title;
+                font-size: 26px;
+                font-weight: 700;
+                color: white;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            ArtistTextLink {
+                name: root.now-artist;
+                font-size: 18px;
+                centered: true;
+                opened => { root.open-track-artists(-1); }
+            }
+            Rectangle {
+                height: 20px;
+                Rectangle {
+                    height: 4px;
+                    background: #ffffff22;
+                    Rectangle { x: 0; background: #2787f5; width: parent.width * root.progress; }
+                }
+                TouchArea {
+                    enabled: root.now-title != "";
+                    clicked => { root.seek(self.mouse-x / self.width); }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                IconButton { glyph: root.mode-icon; label: root.mode-label; clicked => { root.cycle-repeat(); } }
+                Button { text: "⏮"; width: 42px; clicked => { root.previous(); } }
+                Button { text: root.playing ? "Ⅱ" : "▶"; width: 56px; primary: true; clicked => { root.pause(); } }
+                Button { text: "⏭"; width: 42px; clicked => { root.next(); } }
+                LikeButton {
+                    liked: root.now-liked;
+                    enabled: root.now-title != "" && !root.like-busy;
+                    clicked => { root.toggle-now-like(); }
+                }
+                Button { text: "Текст"; primary: root.lyrics-open; clicked => { root.toggle-lyrics(); } }
+            }
+            if root.message != "" : Text {
+                text: root.message;
+                horizontal-alignment: center;
+                color: #ffffffa0;
+                overflow: elide;
+            }
+        }
+        if root.lyrics-open : LyricsPane {
+            x: parent.width - 320px;
+            y: 20px;
+            width: 300px;
+            height: parent.height - 40px;
+            rows: root.lyrics-rows;
+            words: root.lyrics-words;
+            active: root.lyrics-active;
+            message: root.lyrics-message;
+            timed: root.lyrics-timed;
+            fill: root.lyrics-fill;
+            source: root.lyrics-source;
+            provider: root.lyrics-provider;
+            pause-row: root.lyrics-pause-row;
+            pause-fill: root.lyrics-pause-fill;
+            choose-source(value) => { root.choose-lyrics-source(value); }
+            close => { root.toggle-lyrics(); }
+            seek-line(index) => { root.seek-lyric(index); }
+        }
+    }
+    if root.signed-in && root.wave-settings-open : Rectangle {
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: min(root.width - 40px, 560px);
+            height: min(root.height - 40px, 540px);
+            background: #262626;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #ffffff18;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                HorizontalLayout {
+                    Text { text: root.wave-settings-title; font-size: 28px; color: white; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                    IconButton {
+                        glyph: "\u{E711}";
+                        label: "Закрыть настройки микса";
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        clicked => { root.close-wave-settings(); }
+                    }
+                }
+                if root.wave-settings-subtitle != "" : Text { text: root.wave-settings-subtitle; color: #ffffffcc; wrap: word-wrap; }
+                if root.wave-settings-status != "" : Text { text: root.wave-settings-status; color: #ffffffaa; wrap: word-wrap; }
+                ListView {
+                    vertical-stretch: 1;
+                    for option[index] in root.wave-choices : Rectangle {
+                        height: option.category != "" ? 66px : 38px;
+                        VerticalLayout {
+                            if option.category != "" : Text { text: option.category; height: 26px; font-weight: 600; color: white; }
+                            CheckBox {
+                                text: option.title;
+                                checked: option.selected;
+                                toggled => { root.wave-setting-changed(index, self.checked); }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: "Сбросить"; enabled: root.wave-choices.length > 0; clicked => { root.apply-wave-settings(true); } }
+                    Button { text: "Применить"; primary: true; enabled: root.wave-choices.length > 0; clicked => { root.apply-wave-settings(false); } }
+                }
+            }
+        }
+    }
+    if root.accounts-open : Rectangle {
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            private property <string> remove-id;
+            private property <string> remove-name;
+            width: min(root.width - 32px, 460px);
+            height: min(root.height - 32px, 400px);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: #262626;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff18;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                HorizontalLayout {
+                    height: 40px;
+                    Text {
+                        text: "Аккаунты";
+                        color: white;
+                        font-size: 24px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    IconButton {
+                        glyph: "\u{E711}";
+                        label: "Закрыть список аккаунтов";
+                        enabled: !root.busy;
+                        clicked => { root.accounts-open = false; }
+                    }
+                }
+                if root.accounts.length == 0 : Text {
+                    text: "Сохранённых аккаунтов пока нет";
+                    color: #ffffffb3;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    enabled: !root.busy;
+                    for account in root.accounts : HorizontalLayout {
+                        height: 46px;
+                        spacing: 8px;
+                        NavItem {
+                            horizontal-stretch: 1;
+                            glyph: account.active ? "\u{E73E}" : "\u{E77B}";
+                            label: account.name;
+                            enabled: !account.active && !root.busy;
+                            clicked => {
+                                remove-id = "";
+                                root.switch-account(account.id);
+                            }
+                        }
+                        if !account.active : IconButton {
+                            glyph: "\u{E74D}";
+                            label: "Удалить аккаунт с этого компьютера";
+                            clicked => {
+                                remove-id = account.id;
+                                remove-name = account.name;
+                            }
+                        }
+                    }
+                }
+                if root.busy || root.accounts-message != "" : Text {
+                    text: root.busy ? "Проверяем сессию…" : root.accounts-message;
+                    color: #ffffffb3;
+                    wrap: word-wrap;
+                }
+                if remove-id != "" : Text {
+                    text: "Удалить сохранённый вход «" + remove-name + "»?";
+                    color: #ffffffdc;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    if remove-id != "" : Button {
+                        text: "Отмена";
+                        clicked => { remove-id = ""; }
+                    }
+                    if remove-id != "" : Button {
+                        text: "Удалить";
+                        clicked => {
+                            root.forget-account(remove-id);
+                            remove-id = "";
+                        }
+                    }
+                    if remove-id == "" : Button {
+                        text: "Добавить аккаунт";
+                        primary: true;
+                        enabled: !root.busy;
+                        clicked => { root.add-account(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.signed-in && root.settings-open : Rectangle {
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: min(root.width - 40px, 520px);
+            height: 340px;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: #262626;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #ffffff18;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                HorizontalLayout {
+                    height: 40px;
+                    Text { text: "Настройки"; font-size: 28px; color: white; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                    IconButton {
+                        glyph: "\u{E711}";
+                        label: "Закрыть настройки";
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        clicked => { root.close-settings(); }
+                    }
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                Rectangle {
+                    height: 36px;
+                    CheckBox {
+                        text: "Выравнивание по звуку";
+                        checked: root.lyrics-align;
+                        toggled => { root.toggle-lyrics-align(self.checked); }
+                    }
+                }
+                Text {
+                    text: "Слова привязываются к всплескам звука внутри строки, паузы не перекрываются голосом. Трек скачивается один раз и кэшируется.";
+                    color: #ffffffa0;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: 1px; background: #ffffff18; }
+                Rectangle {
+                    height: 36px;
+                    CheckBox {
+                        text: "Экспериментально: текст без таймингов";
+                        checked: root.align-generate;
+                        toggled => { root.toggle-align-generate(self.checked); }
+                    }
+                }
+                Text {
+                    text: "Строки раскладываются по звучащим участкам без распознавания речи — приблизительно. Включайте, только если у трека нет синхронизированного текста.";
+                    color: #ffffffa0;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+    if root.signed-in && root.picker-open && root.editor-mode == 0 : Rectangle {
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: 420px;
+            height: 390px;
+            background: #262626;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 8px;
+                Text { text: "Добавить в плейлист"; color: white; font-size: 20px; font-weight: 600; }
+                Text { text: root.picker-track; color: #ffffffb3; overflow: elide; }
+                ListView {
+                    vertical-stretch: 1;
+                    enabled: !root.picker-busy;
+                    for name[index] in root.picker-rows : NavItem {
+                        glyph: "\u{E93C}";
+                        label: name;
+                        clicked => { root.picker-add(index); }
+                    }
+                }
+                if root.picker-message != "" : Text {
+                    text: root.picker-message;
+                    color: #ffffffb3;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    if root.picker-can-create : Button {
+                        text: "Создать плейлист";
+                        enabled: !root.picker-busy;
+                        clicked => { root.picker-create(); }
+                    }
+                    if root.picker-more : Button {
+                        text: "Показать больше";
+                        enabled: !root.picker-busy;
+                        clicked => { root.picker-load(); }
+                    }
+                    Button {
+                        text: "Закрыть";
+                        enabled: !root.picker-busy;
+                        clicked => { root.picker-close(); }
+                    }
+                }
+            }
+        }
+    }
+    if root.signed-in && root.artist-choices.length > 0 : Rectangle {
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: 420px;
+            height: 112px + min(root.artist-choices.length, 7) * 40px;
+            background: #262626;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 8px;
+                Text { text: "Исполнители трека"; color: white; font-size: 20px; font-weight: 600; }
+                ListView {
+                    vertical-stretch: 1;
+                    for name[index] in root.artist-choices : NavItem {
+                        glyph: "\u{E779}";
+                        label: name;
+                        clicked => { root.choose-track-artist(index); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "Закрыть"; clicked => { root.close-artist-picker(); } }
+                }
+            }
+        }
+    }
+    if root.tray-prompt : Rectangle {
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: 460px;
+            height: tray-dialog.preferred-height;
+            background: #262626;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            tray-dialog := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text { text: "Спрятать окно в трей?"; font-size: 20px; font-weight: 600; color: white; }
+                Text { text: "Выберите, что делать при закрытии окна Snail X."; color: #ffffffb3; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Отмена"; clicked => { root.tray-prompt = false; } }
+                    Button { text: "Закрывать"; clicked => {
+                        root.tray-prompt = false;
+                        root.tray-close-choice(false);
+                    } }
+                    Button { text: "Прятать в трей"; primary: true; clicked => {
+                        root.tray-prompt = false;
+                        root.tray-close-choice(true);
+                    } }
+                }
+            }
+        }
+    }
+    if root.signed-in && root.editor-mode > 0 && !root.tray-prompt : Rectangle {
+        background: #00000099;
+        TouchArea {}
+        Rectangle {
+            width: 400px;
+            height: editor.preferred-height;
+            background: #262626;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #ffffff20;
+            editor := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: root.editor-mode == 1 ? "Создать плейлист"
+                        : root.editor-mode == 2 ? "Редактировать плейлист"
+                        : root.editor-mode == 3 ? "Удалить плейлист?"
+                        : root.editor-mode == 4 ? "Убрать трек из моей музыки?"
+                        : root.editor-mode == 6 ? "Удалить выбранное из плейлиста?"
+                        : root.editor-mode == 7 ? "Результат удаления"
+                        : root.editor-mode == 8 ? "Убрать выбранное из «Моей музыки»?"
+                        : root.editor-mode == 9 ? "Сгенерировать плейлист"
+                        : root.editor-mode == 10 ? "Плейлист создан частично"
+                        : "Удалить трек из плейлиста?";
+                    color: white;
+                    font-size: 20px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                if root.editor-mode == 3 : Text {
+                    text: "Плейлист «" + root.heading + "» будет удалён из VK.";
+                    color: #ffffffc0;
+                    wrap: word-wrap;
+                }
+                if root.editor-mode == 1 && root.editor-track-count > 0 : Text {
+                    text: "Треков в новом плейлисте — " + root.editor-track-count;
+                    color: #ffffffc0;
+                    wrap: word-wrap;
+                }
+                if root.editor-mode >= 4 && root.editor-mode != 9 : Text {
+                    text: root.editor-title;
+                    color: #ffffffc0;
+                    wrap: word-wrap;
+                }
+                if root.editor-mode < 3 || root.editor-mode == 9 : VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Название"; color: white; }
+                    LineEdit { text <=> root.editor-title; enabled: !root.editor-busy; }
+                    Text { text: "Описание"; color: white; }
+                    TextEdit { text <=> root.editor-description; height: 82px; enabled: !root.editor-busy; }
+                    if root.editor-mode == 9 : Text {
+                        text: "Глубина генерации · " + round(root.generator-depth) + "%";
+                        color: white;
+                    }
+                    if root.editor-mode == 9 : Slider {
+                        minimum: 1;
+                        maximum: 100;
+                        value <=> root.generator-depth;
+                        enabled: !root.editor-busy;
+                    }
+                    CheckBox { text: "Скрыть из поиска и рекомендаций"; checked <=> root.editor-hidden; enabled: !root.editor-busy; }
+                }
+                if root.editor-message != "" : Text {
+                    text: root.editor-message;
+                    color: root.editor-busy ? #ffffffb3 : #ffaaa8;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    if root.editor-mode != 7 && root.editor-mode != 10 : Button {
+                        text: "Отмена";
+                        enabled: !root.editor-busy || (root.editor-mode == 9 && root.generator-can-cancel);
+                        clicked => {
+                            if root.editor-mode == 9 { root.cancel-generator(); }
+                            else { root.editor-mode = 0; }
+                        }
+                    }
+                    Button {
+                        text: root.editor-mode == 9 ? "Сгенерировать"
+                            : root.editor-mode == 7 || root.editor-mode == 10 ? "Закрыть"
+                            : root.editor-mode >= 3 ? "Удалить" : "Сохранить";
+                        primary: true;
+                        enabled: !root.editor-busy;
+                        clicked => {
+                            if root.editor-mode == 10 {
+                                root.editor-mode = 0;
+                            } else if root.editor-mode == 7 {
+                                root.close-removal-result();
+                            } else if root.editor-mode == 3 {
+                                root.delete-playlist();
+                            } else if root.editor-mode == 9 {
+                                root.generate-playlist(root.editor-title, root.editor-description, root.editor-hidden, round(root.generator-depth));
+                            } else if root.editor-mode >= 4 {
+                                root.confirm-track-removal();
+                            } else {
+                                root.save-playlist(root.editor-title, root.editor-description, root.editor-hidden);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

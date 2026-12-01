@@ -1,0 +1,100 @@
+import { Button, LineEdit } from "std-widgets.slint";
+
+export component Login inherits Rectangle {
+    in property <bool> busy;
+    in property <string> message;
+    in property <bool> has-accounts;
+    callback open-accounts();
+    callback token-login(string);
+    callback import-login();
+    callback qr-login();
+    callback cancel();
+
+    property <bool> token-mode: false;
+
+    background: #252525;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: #ffffff0e;
+    width: 440px;
+    height: form.preferred-height;
+
+    form := VerticalLayout {
+        padding: 50px;
+        spacing: 10px;
+        HorizontalLayout {
+            height: 100px;
+            alignment: center;
+            Image {
+                width: 100px;
+                height: 100px;
+                source: @image-url("../assets/logo.png");
+                image-fit: contain;
+            }
+        }
+        Text {
+            text: root.token-mode ? "Токен VK" : "Войти в Snail X";
+            color: #ffffff;
+            font-size: 20px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.token-mode ? "Вставьте токен действующей сессии VK." : "Откройте VK на телефоне и отсканируйте QR-код для входа.";
+            wrap: word-wrap;
+            color: #ffffffbb;
+        }
+        field := LineEdit {
+            visible: root.token-mode;
+            enabled: root.token-mode && !root.busy;
+            input-type: InputType.password;
+            accepted(value) => {
+                if value != "" {
+                    root.token-login(value);
+                    self.text = "";
+                }
+            }
+        }
+        if root.message != "" : Text {
+            text: root.message;
+            wrap: word-wrap;
+            color: #ff9b99;
+        }
+        Button {
+            text: root.busy ? "Выполняется вход…" : root.token-mode ? "Войти" : "Войти по QR-коду";
+            primary: true;
+            height: 32px;
+            enabled: !root.busy && (!root.token-mode || field.text != "");
+            clicked => {
+                if root.token-mode { field.accepted(field.text); }
+                else { root.qr-login(); }
+            }
+        }
+        Button {
+            text: root.token-mode ? "Назад" : "Войти по токену";
+            height: 32px;
+            enabled: !root.busy;
+            clicked => {
+                root.token-mode = !root.token-mode;
+                field.text = "";
+                if root.token-mode { field.focus(); }
+            }
+        }
+        Button {
+            text: "Импорт сохранённого входа";
+            height: 32px;
+            enabled: !root.busy;
+            clicked => { root.import-login(); }
+        }
+        if root.has-accounts : Button {
+            text: "Сохранённые аккаунты";
+            height: 32px;
+            enabled: !root.busy;
+            clicked => { root.open-accounts(); }
+        }
+        if !root.token-mode : Button {
+            text: "Отмена";
+            height: 32px;
+            clicked => { root.cancel(); }
+        }
+    }
+}

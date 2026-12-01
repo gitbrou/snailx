@@ -1,0 +1,17 @@
+/target/
+/dist/
+.env
+.env.*
+!.env.example
+.opencode/
+accounts.dat
+session.dat
+web_session.dat
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.pem
+*.key
+*.pfx
+*.kra

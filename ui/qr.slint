@@ -1,0 +1,72 @@
+import { Button, LineEdit } from "std-widgets.slint";
+
+export component QrLogin inherits Rectangle {
+    in property <image> code;
+    in property <bool> needs-code;
+    in property <string> status;
+    callback refresh();
+    callback submit(string);
+    callback back();
+
+    width: 440px;
+    height: form.preferred-height;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: #ffffff0e;
+    background: #252525;
+
+    form := VerticalLayout {
+        padding: 40px;
+        spacing: 12px;
+        Text {
+            text: "Вход по QR-коду";
+            horizontal-alignment: center;
+            font-size: 20px;
+            font-weight: 600;
+            color: white;
+        }
+        Text {
+            text: "Отсканируйте QR-код в приложении VK на телефоне";
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            color: #ffffffb3;
+        }
+        if root.code.width > 0 : HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 256px;
+                height: 256px;
+                background: white;
+                border-radius: 8px;
+                Image {
+                    width: 240px;
+                    height: 240px;
+                    image-fit: contain;
+                    image-rendering: pixelated;
+                    source: root.code;
+                }
+            }
+        }
+        Text {
+            text: root.status;
+            min-height: 20px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            color: white;
+        }
+        if root.needs-code : VerticalLayout {
+            spacing: 8px;
+            otp := LineEdit {
+                placeholder-text: "Код из приложения VK";
+                accepted(value) => { root.submit(value); }
+            }
+            Button {
+                text: "Подтвердить код";
+                primary: true;
+                clicked => { root.submit(otp.text); }
+            }
+        }
+        Button { text: "Обновить QR-код"; clicked => { root.refresh(); } }
+        Button { text: "Назад"; clicked => { root.back(); } }
+    }
+}

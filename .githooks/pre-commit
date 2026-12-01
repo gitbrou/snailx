@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    printf '%s\n' 'Установите gitleaks из https://github.com/gitleaks/gitleaks/releases для проверки коммита.' >&2
+    exit 1
+fi
+
+gitleaks git --staged --pre-commit --redact=100 --no-banner .
